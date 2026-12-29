@@ -1,4 +1,6 @@
 using System;
+using System.Runtime.InteropServices;
+using System.Threading;
 using System.Windows.Forms;
 
 namespace ClipboardBridge.App
@@ -40,7 +42,8 @@ namespace ClipboardBridge.App
         public uint LastOwnSequence { get; private set; }
 
         /// <summary>
-        /// 用 platform.SetDataObject(data, true, 10, 50) 写入（copy=true：由系统持有副本，调用方随后可释放自建 Bitmap）。
+        /// 用 platform.SetDataObject(data, true, 20, 50) 写入（copy=true：由系统持有副本，调用方随后可释放自建 Bitmap）。
+        /// 20 次 × 50ms 的重试用于容忍 Snipaste / 跨屏协作等会短暂占用剪贴板的程序。
         /// 不向外抛异常：失败时返回 false 并通过 error 给出原因。
         /// </summary>
         public bool TryWriteDataObject(DataObject data, out uint sequence, out Exception error)
@@ -56,7 +59,7 @@ namespace ClipboardBridge.App
             IsWriting = true;
             try
             {
-                _platform.SetDataObject(data, true, 10, 50);
+                _platform.SetDataObject(data, true, 20, 50);
                 sequence = _platform.GetSequence();
                 LastOwnSequence = sequence;
                 return true;
@@ -80,15 +83,33 @@ namespace ClipboardBridge.App
             IsWriting = true;
             try
             {
-                _platform.SetText(text ?? string.Empty, TextDataFormat.UnicodeText);
-                sequence = _platform.GetSequence();
-                LastOwnSequence = sequence;
-                return true;
-            }
-            catch (Exception ex)
-            {
-                error = ex;
-                return false;
+                // net48 的 Clipboard.SetText 没有内建重试；这里按 10 次 × 50ms 重试，
+                // 避免恢复信封时正好撞上其他剪贴板监听程序占用而失败。
+                for (int attempt = 0; ; attempt++)
+                {
+                    try
+                    {
+                        _platform.SetText(text ?? string.Empty, TextDataFormat.UnicodeText);
+                        sequence = _platform.GetSequence();
+                        LastOwnSequence = sequence;
+                        return true;
+                    }
+                    catch (ExternalException ex)
+                    {
+                        if (attempt >= 9)
+                        {
+                            error = ex;
+                            return false;
+                        }
+
+                        Thread.Sleep(50);
+                    }
+                    catch (Exception ex)
+                    {
+                        error = ex;
+                        return false;
+                    }
+                }
             }
             finally
             {

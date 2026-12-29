@@ -24,11 +24,16 @@ namespace ClipboardBridge.App
 
         public HotkeyTextBox()
         {
+            // 仅视觉外观：无边框、白底、半粗体左对齐，由外层 UiInputFrame 绘制圆角边框与键盘图标。
+            // 捕获逻辑（只读、ProcessCmdKey、Win 键检测）保持不变。
             ReadOnly = true;
             TabStop = true;
             ShortcutsEnabled = false;
-            BackColor = SystemColors.Window;
-            TextAlign = HorizontalAlignment.Center;
+            BorderStyle = BorderStyle.None;
+            BackColor = Color.White;
+            ForeColor = UiTheme.TextPrimary;
+            Font = UiTheme.BodyStrong;
+            TextAlign = HorizontalAlignment.Left;
             Cursor = Cursors.Default;
         }
 

@@ -693,7 +693,18 @@ namespace ClipboardBridge.App
                     return;
                 }
 
-                if (foregroundUnchanged && !modifiersDown)
+                // 总超时/前台窗口变化优先于“已松键”判断：即使这次 tick 因 UI 线程繁忙而晚到、
+                // 修饰键在等待期间已经松开，只要已超过总超时就不再自动注入，只提示手动 Ctrl+V。
+                if (!foregroundUnchanged || _injectWatch.ElapsedMilliseconds >= _injectTimeoutMs)
+                {
+                    _waitingToInject = false;
+                    _injectTimer.Stop();
+                    Log.Info("未自动粘贴：" + (!foregroundUnchanged ? "前台窗口已变化" : "等待修饰键释放超时"));
+                    _balloon("已还原到剪贴板，请按 Ctrl+V 粘贴", ToolTipIcon.Info, 4000);
+                    return;
+                }
+
+                if (!modifiersDown)
                 {
                     _waitingToInject = false;
                     _injectTimer.Stop();
@@ -729,14 +740,6 @@ namespace ClipboardBridge.App
                     }
 
                     return;
-                }
-
-                if (!foregroundUnchanged || _injectWatch.ElapsedMilliseconds >= _injectTimeoutMs)
-                {
-                    _waitingToInject = false;
-                    _injectTimer.Stop();
-                    Log.Info("未自动粘贴：" + (!foregroundUnchanged ? "前台窗口已变化" : "等待修饰键释放超时"));
-                    _balloon("已还原到剪贴板，请按 Ctrl+V 粘贴", ToolTipIcon.Info, 4000);
                 }
             }
             catch (Exception ex)

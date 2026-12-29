@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
 using System.Drawing;
+using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using ClipboardBridge.Core;
 
@@ -112,18 +114,24 @@ namespace ClipboardBridge.App
                 return;
             }
 
-            if (!_platform.ContainsImage())
-            {
-                return;
-            }
-
             if (!settings.AutoPackImages)
             {
                 return;
             }
 
+            bool hasNativeImage = _platform.ContainsImage();
             IDataObject data = _platform.GetDataObject();
             string[] formats = data != null ? data.GetFormats(false) : new string[0];
+
+            // Snipaste 等在“首选项→输出→剪贴板”取消“以 Windows Bitmap 格式复制图片”后，剪贴板可能只有 PNG
+            // （没有 Bitmap/CF_DIB）。此时 Clipboard.ContainsImage()/GetImage() 都取不到图，需要回退读取 PNG。
+            // 原有 Bitmap 路径保持优先、行为不变：只有原生图片不可用时才解码 PNG。
+            bool hasPng = data != null && data.GetDataPresent(PngFormatName, false);
+            if (!hasNativeImage && !hasPng)
+            {
+                return;
+            }
+
             if (IsRichContent(formats))
             {
                 Log.Info("检测到富文本/Office 剪贴板内容，跳过图片自动打包");
@@ -132,7 +140,17 @@ namespace ClipboardBridge.App
             }
 
             // net48 的 Clipboard.GetImage() 返回 Image（实际多为 Bitmap）；统一取 Bitmap，必要时转换。
-            Image sourceImage = _platform.GetImage();
+            Image sourceImage = null;
+            if (hasNativeImage)
+            {
+                sourceImage = _platform.GetImage();
+            }
+
+            if (sourceImage == null && hasPng)
+            {
+                sourceImage = TryReadPngImage(data);
+            }
+
             if (sourceImage == null)
             {
                 return;
@@ -505,6 +523,94 @@ namespace ClipboardBridge.App
             catch
             {
                 // 忽略释放异常。
+            }
+        }
+
+        private const string PngFormatName = "PNG";
+
+        /// <summary>
+        /// 读取剪贴板 "PNG" 格式（Snipaste 取消“以 Windows Bitmap 格式复制图片”后只剩 PNG）并解码为独立 Bitmap。
+        /// 兼容 MemoryStream / 任意 Stream / byte[]。剪贴板被占用（ExternalException）向上抛给调用方重试；
+        /// 数据为空、类型不支持或不是合法 PNG 时只记日志并返回 null（不重试、不崩溃）。
+        /// </summary>
+        private static Image TryReadPngImage(IDataObject data)
+        {
+            if (data == null)
+            {
+                return null;
+            }
+
+            object raw;
+            try
+            {
+                if (!data.GetDataPresent(PngFormatName, false))
+                {
+                    return null;
+                }
+
+                raw = data.GetData(PngFormatName, false);
+            }
+            catch (ExternalException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("读取 PNG 剪贴板格式失败：" + ex.Message);
+                return null;
+            }
+
+            byte[] bytes = null;
+            try
+            {
+                Stream stream = raw as Stream;
+                if (stream != null)
+                {
+                    if (stream.CanSeek)
+                    {
+                        stream.Position = 0;
+                    }
+
+                    using (var buffer = new MemoryStream())
+                    {
+                        stream.CopyTo(buffer);
+                        bytes = buffer.ToArray();
+                    }
+                }
+                else
+                {
+                    bytes = raw as byte[];
+                }
+            }
+            catch (ExternalException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("读取 PNG 剪贴板数据失败：" + ex.Message);
+                return null;
+            }
+
+            if (bytes == null || bytes.Length == 0)
+            {
+                Log.Warn("PNG 剪贴板数据为空或类型不受支持（仅支持 Stream/byte[]）");
+                return null;
+            }
+
+            try
+            {
+                // new Bitmap(Stream) 要求流在 Bitmap 生命周期内保持打开，因此克隆成独立 Bitmap 后释放原对象/流。
+                using (var input = new MemoryStream(bytes, false))
+                using (var decoded = new Bitmap(input))
+                {
+                    return new Bitmap(decoded);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("PNG 剪贴板数据无法解码为图片：" + ex.Message);
+                return null;
             }
         }
 

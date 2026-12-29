@@ -94,6 +94,17 @@ namespace ClipboardBridge.App
 
             BridgePaths.EnsureDirectories();
 
+            // 首次启动（settings.json 缺失）或损坏回退后，把规范化后的设置落盘，
+            // 保证隔离数据目录里始终有可检查的 settings.json；写失败只记日志，不影响启动。
+            try
+            {
+                _store.Save(_settings);
+            }
+            catch (Exception ex)
+            {
+                Log.Error("写入初始设置文件失败", ex);
+            }
+
             // ---------------- 托盘与菜单 ----------------
             LoadIcons();
             BuildMenu();
@@ -226,6 +237,7 @@ namespace ClipboardBridge.App
             _exitItem.Click += (s, e) => ExitApplication();
 
             _menu = new ContextMenuStrip();
+            ModernMenuStyler.Apply(_menu);
             _menu.Items.AddRange(new ToolStripItem[]
             {
                 _senderItem,
@@ -551,6 +563,11 @@ namespace ClipboardBridge.App
             {
                 try
                 {
+                    if (_settingsForm.WindowState == FormWindowState.Minimized)
+                    {
+                        _settingsForm.WindowState = FormWindowState.Normal;
+                    }
+
                     _settingsForm.Activate();
                 }
                 catch
