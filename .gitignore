@@ -1,0 +1,13 @@
+# meow-memory local database (do not commit)
+.dsh-meow/
+
+# local build toolchain / build outputs
+.tools/
+**/bin/
+**/obj/
+.vs/
+*.user
+*.suo
+TestResults/
+artifacts/
+.tmp/

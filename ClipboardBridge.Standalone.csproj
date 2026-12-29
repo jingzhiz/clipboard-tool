@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Prefer32Bit>false</Prefer32Bit>
+    <AssemblyName>ClipboardBridge</AssemblyName>
+    <RootNamespace>ClipboardBridge.App</RootNamespace>
+    <ApplicationIcon>src\ClipboardBridge.App\Assets\app.ico</ApplicationIcon>
+    <ApplicationManifest>src\ClipboardBridge.App\app.manifest</ApplicationManifest>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <Version>0.1.0</Version>
+    <FileVersion>0.1.0.0</FileVersion>
+    <Product>剪贴桥 ClipboardBridge</Product>
+    <AssemblyTitle>剪贴桥 ClipboardBridge</AssemblyTitle>
+    <Description>跨内外网的剪贴板桥接工具</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="src\ClipboardBridge.Core\**\*.cs" Exclude="src\ClipboardBridge.Core\bin\**;src\ClipboardBridge.Core\obj\**" Link="Core\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="src\ClipboardBridge.Native\**\*.cs" Exclude="src\ClipboardBridge.Native\bin\**;src\ClipboardBridge.Native\obj\**" Link="Native\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="src\ClipboardBridge.App\**\*.cs" Exclude="src\ClipboardBridge.App\bin\**;src\ClipboardBridge.App\obj\**" Link="App\%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="src\ClipboardBridge.App\Assets\*.ico" LogicalName="ClipboardBridge.App.Assets.%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.Runtime.Serialization" />
+    <Reference Include="System.Web.Extensions" />
+  </ItemGroup>
+</Project>
