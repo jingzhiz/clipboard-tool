@@ -32,33 +32,17 @@ namespace ClipboardBridge.QA
             }
 
             int timeoutSeconds = 25;
-            int hotkeyDelayMs = 800;
-            string hotkeyText = null;
             for (int i = 2; i < args.Length - 1; i++)
             {
                 if (args[i] == "--timeout")
                 {
                     int.TryParse(args[i + 1], out timeoutSeconds);
                 }
-                else if (args[i] == "--send-hotkey")
-                {
-                    hotkeyText = args[i + 1];
-                }
-                else if (args[i] == "--hotkey-delay-ms")
-                {
-                    int.TryParse(args[i + 1], out hotkeyDelayMs);
-                }
-            }
-
-            HotkeyGesture hotkey = null;
-            if (!string.IsNullOrEmpty(hotkeyText))
-            {
-                hotkey = HotkeyGesture.Parse(hotkeyText);
             }
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            using (var form = new E2eForm(resultPath, timeoutSeconds, hotkey, hotkeyDelayMs))
+            using (var form = new E2eForm(resultPath, timeoutSeconds))
             {
                 Application.Run(form);
             }
@@ -78,18 +62,13 @@ namespace ClipboardBridge.QA
         private readonly ProbeTextBox _box;
         private readonly Timer _timer = new Timer();
         private readonly Stopwatch _watch = Stopwatch.StartNew();
-        private readonly HotkeyGesture _hotkeyToSend;
-        private readonly int _hotkeyDelayMs;
-        private bool _hotkeySent;
         private bool _done;
 
-        public E2eForm(string resultPath, int timeoutSeconds, HotkeyGesture hotkeyToSend = null, int hotkeyDelayMs = 800)
+        public E2eForm(string resultPath, int timeoutSeconds)
         {
             _resultPath = Path.GetFullPath(resultPath);
             _readyPath = _resultPath + ".ready";
             _timeoutSeconds = Math.Max(2, timeoutSeconds);
-            _hotkeyToSend = hotkeyToSend;
-            _hotkeyDelayMs = Math.Max(200, hotkeyDelayMs);
 
             Text = "ClipboardBridge QA 粘贴目标";
             StartPosition = FormStartPosition.CenterScreen;
@@ -104,7 +83,7 @@ namespace ClipboardBridge.QA
                 Multiline = true,
                 ScrollBars = ScrollBars.Vertical,
                 Font = new Font("Microsoft YaHei UI", 10F),
-                Text = "等待剪贴桥真实注入 Ctrl+V …"
+                Text = "等待用户按 Ctrl+V 粘贴（剪贴桥已把原生内容写回剪贴板）…"
             };
             _box.PasteObserved += OnPasteObserved;
             Controls.Add(_box);
@@ -156,46 +135,12 @@ namespace ClipboardBridge.QA
 
             WriteReady();
 
-            // 由目标窗口自己在保持前台时按真实全局热键（keybd_event），避免额外进程抢走前台。
-            if (_hotkeyToSend != null && !_hotkeySent && IsForeground() && _watch.ElapsedMilliseconds >= _hotkeyDelayMs)
-            {
-                _hotkeySent = true;
-                SendHotkey(_hotkeyToSend);
-            }
-
             if (_watch.Elapsed.TotalSeconds > _timeoutSeconds)
             {
                 WriteTimeout();
                 Close();
             }
         }
-
-        private static void SendHotkey(HotkeyGesture gesture)
-        {
-            var vks = new List<byte>();
-            if ((gesture.Modifiers & HotkeyModifiers.Control) != 0) vks.Add(0x11);
-            if ((gesture.Modifiers & HotkeyModifiers.Alt) != 0) vks.Add(0x12);
-            if ((gesture.Modifiers & HotkeyModifiers.Shift) != 0) vks.Add(0x10);
-            if ((gesture.Modifiers & HotkeyModifiers.Windows) != 0) vks.Add(0x5B);
-            vks.Add((byte)((int)gesture.Key & 0xFF));
-
-            const uint KeyUp = 0x0002;
-            foreach (byte vk in vks)
-            {
-                keybd_event(vk, 0, 0, UIntPtr.Zero);
-                System.Threading.Thread.Sleep(15);
-            }
-
-            System.Threading.Thread.Sleep(80);
-            for (int i = vks.Count - 1; i >= 0; i--)
-            {
-                keybd_event(vks[i], 0, KeyUp, UIntPtr.Zero);
-                System.Threading.Thread.Sleep(15);
-            }
-        }
-
-        [DllImport("user32.dll")]
-        private static extern void keybd_event(byte virtualKey, byte scanCode, uint flags, UIntPtr extraInfo);
 
         private void ForceForeground()
         {
@@ -247,7 +192,6 @@ namespace ClipboardBridge.QA
                     { "foreground", IsForeground() },
                     { "foregroundWindow", GetForegroundWindow().ToInt64() },
                     { "pid", Process.GetCurrentProcess().Id },
-                    { "hotkeySent", _hotkeySent }
                 };
                 File.WriteAllText(_readyPath, Json.Serialize(dict), Utf8);
                 try

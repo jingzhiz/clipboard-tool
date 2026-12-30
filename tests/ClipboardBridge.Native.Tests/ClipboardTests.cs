@@ -35,7 +35,7 @@ namespace ClipboardBridge.Native.Tests
                 IntPtr handle = watcher.WindowHandle;
                 Assert.NotEqual(IntPtr.Zero, handle, "ClipboardWatcher 应创建隐藏消息窗口");
                 Assert.False(TestUtilities.IsWindowVisible(handle), "隐藏消息窗口不应可见");
-                IntPtr foregroundBefore = InputSimulator.GetForegroundWindow();
+                IntPtr foregroundBefore = TestUtilities.GetForegroundWindow();
 
                 watcher.ClipboardChanged += (sender, e) =>
                 {
@@ -53,7 +53,7 @@ namespace ClipboardBridge.Native.Tests
                 Assert.True(ReferenceEquals(argsSeen, EventArgs.Empty), "事件参数应为 EventArgs.Empty");
                 Assert.Equal(Thread.CurrentThread.ManagedThreadId, handlerThreadId,
                     "ClipboardChanged 应在创建它的消息循环线程触发");
-                Assert.Equal(foregroundBefore, InputSimulator.GetForegroundWindow(),
+                Assert.Equal(foregroundBefore, TestUtilities.GetForegroundWindow(),
                     "创建隐藏监听窗口不应改变前台窗口（不抢焦点）");
 
                 watcher.Dispose();
@@ -129,7 +129,7 @@ namespace ClipboardBridge.Native.Tests
 
             try
             {
-                IntPtr foregroundBefore = InputSimulator.GetForegroundWindow();
+                IntPtr foregroundBefore = TestUtilities.GetForegroundWindow();
                 TestUtilities.PumpFor(100);
                 int baseline = Volatile.Read(ref count);
 
@@ -140,7 +140,7 @@ namespace ClipboardBridge.Native.Tests
                 Assert.True(ReferenceEquals(argsSeen, EventArgs.Empty), "事件参数应为 EventArgs.Empty");
                 Assert.Equal(Thread.CurrentThread.ManagedThreadId, handlerThreadId,
                     "ClipboardChanged 应在创建它的消息循环线程触发");
-                Assert.Equal(foregroundBefore, InputSimulator.GetForegroundWindow(),
+                Assert.Equal(foregroundBefore, TestUtilities.GetForegroundWindow(),
                     "创建隐藏监听窗口不应改变前台窗口（不抢焦点）");
 
                 watcher.Dispose();

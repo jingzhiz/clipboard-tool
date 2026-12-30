@@ -12,12 +12,11 @@ namespace ClipboardBridge.App
     /// <summary>
     /// 托盘常驻上下文：唯一常驻界面是 NotifyIcon；没有主窗口。
     /// 负责：托盘菜单/图标/气泡、剪贴板通知的去抖与重试、发送端/接收端调度、自有写入抑制、
-    /// 全局热键（仅接收端注册）、设置窗口的打开与应用、开机自启动同步。
+    /// 接收进度浮窗、设置窗口的打开与应用、开机自启动同步。
     /// 所有成员只在 UI 线程（STA，有消息循环）访问。
     /// </summary>
     internal sealed class BridgeApplicationContext : ApplicationContext
     {
-        private const int HotkeyId = 1;
         private const int ClipboardReadRetryDelayMs = 50;
 
         private readonly SettingsStore _store;
@@ -26,30 +25,26 @@ namespace ClipboardBridge.App
         private readonly IClipboardPlatform _clipboardPlatform;
         private readonly ClipboardAccess _clip;
         private readonly Timer _clipboardTimer = new Timer { Interval = ClipboardReadRetryDelayMs };
-        private readonly Timer _startupWarningTimer = new Timer { Interval = 3300 };
 
         private NotifyIcon _tray;
         private ContextMenuStrip _menu;
         private ToolStripMenuItem _senderItem;
         private ToolStripMenuItem _receiverItem;
         private ToolStripMenuItem _pasteItem;
+        private ToolStripMenuItem _resendItem;
         private ToolStripMenuItem _openDirItem;
         private ToolStripMenuItem _settingsItem;
         private ToolStripMenuItem _exitItem;
 
         private ClipboardWatcher _watcher;
-        private HotkeyManager _hotkeys;
         private SenderEngine _sender;
         private ReceiverEngine _receiver;
+        private ReceiveProgressPopup _progressPopup;
 
         private Icon _senderIcon;
         private Icon _receiverIcon;
         private bool _ownsSenderIcon;
         private bool _ownsReceiverIcon;
-
-        // 当前已注册的全局热键；仅接收端模式下可能非空。
-        private HotkeyGesture _activeHotkey;
-        private string _startupWarning;
 
         // 剪贴板通知去抖：某个外部序列号已排队/处理中。
         private uint _pendingSequence;
@@ -60,18 +55,18 @@ namespace ClipboardBridge.App
         private bool _disposed;
 
         /// <summary>
-        /// 生产默认构造：剪贴板用 WinFormsClipboardPlatform，模拟输入用 NativeInputPlatform。
+        /// 生产默认构造：剪贴板用 WinFormsClipboardPlatform。
         /// </summary>
         public BridgeApplicationContext(bool startedByAutoStart)
-            : this(startedByAutoStart, null, null)
+            : this(startedByAutoStart, null)
         {
         }
 
         /// <summary>
-        /// 可注入构造（QA 测试用）：clipboardPlatform / inputPlatform 为 null 时回退到生产实现。
+        /// 可注入构造（QA 测试用）：clipboardPlatform 为 null 时回退到生产实现。
         /// 剪贴板读写与序列号判断全部经由注入的平台；生产行为与无参数重载完全一致。
         /// </summary>
-        public BridgeApplicationContext(bool startedByAutoStart, IClipboardPlatform clipboardPlatform, IInputPlatform inputPlatform)
+        public BridgeApplicationContext(bool startedByAutoStart, IClipboardPlatform clipboardPlatform)
         {
             _clipboardPlatform = clipboardPlatform ?? new WinFormsClipboardPlatform();
             _clip = new ClipboardAccess(_clipboardPlatform);
@@ -119,21 +114,15 @@ namespace ClipboardBridge.App
             _tray.Visible = true;
 
             _clipboardTimer.Tick += OnClipboardTimerTick;
-            _startupWarningTimer.Tick += OnStartupWarningTimerTick;
 
             // ---------------- 引擎 ----------------
-            _sender = new SenderEngine(_clip, () => _settings, ShowBalloon);
-            _receiver = new ReceiverEngine(_clip, inputPlatform ?? new NativeInputPlatform(), () => _settings, ShowBalloon, ActiveHotkeyText, OnTransferCompleted);
+            _progressPopup = new ReceiveProgressPopup();
+            _sender = new SenderEngine(_clip, () => _settings, ShowBalloon, SetTrayStatus);
+            _receiver = new ReceiverEngine(_clip, () => _settings, ShowBalloon, OnTransferCompleted, OnReceiveProgress);
 
-            // ---------------- 剪贴板监听与热键窗口 ----------------
+            // ---------------- 剪贴板监听 ----------------
             _watcher = new ClipboardWatcher();
             _watcher.ClipboardChanged += OnClipboardChanged;
-
-            _hotkeys = new HotkeyManager();
-            _hotkeys.HotkeyPressed += OnHotkeyPressed;
-
-            // 仅接收端模式注册热键；启动失败只气泡提示，不退出。
-            RegisterHotkeyForCurrentMode();
 
             // 开机自启动：设置开启时，每次启动都把注册表值修正为当前 exe 路径（程序移动后自动修复）；失败只记日志。
             if (_settings.AutoStart)
@@ -153,13 +142,8 @@ namespace ClipboardBridge.App
             UpdateTrayState();
             Log.Info("剪贴桥已启动（模式=" + _settings.Mode + "，--startup=" + startedByAutoStart + "）");
 
-            // 启动气泡：当前模式；热键失败告警稍后再弹，避免立刻覆盖模式说明。
+            // 启动气泡：当前模式。
             ShowModeBalloon();
-            if (!string.IsNullOrEmpty(_startupWarning))
-            {
-                _startupWarningTimer.Stop();
-                _startupWarningTimer.Start();
-            }
         }
 
         // ==================================================================
@@ -225,6 +209,7 @@ namespace ClipboardBridge.App
             _senderItem = new ToolStripMenuItem("发送端（外网）");
             _receiverItem = new ToolStripMenuItem("接收端（内网）");
             _pasteItem = new ToolStripMenuItem("粘贴最近接收");
+            _resendItem = new ToolStripMenuItem("重发上一个文件");
             _openDirItem = new ToolStripMenuItem("打开接收目录");
             _settingsItem = new ToolStripMenuItem("设置...");
             _exitItem = new ToolStripMenuItem("退出");
@@ -232,6 +217,7 @@ namespace ClipboardBridge.App
             _senderItem.Click += (s, e) => SwitchMode(BridgeModes.Sender);
             _receiverItem.Click += (s, e) => SwitchMode(BridgeModes.Receiver);
             _pasteItem.Click += (s, e) => OnPasteMenuItemClick();
+            _resendItem.Click += (s, e) => OnResendMenuItemClick();
             _openDirItem.Click += (s, e) => OpenReceivedDirectory();
             _settingsItem.Click += (s, e) => OpenSettings();
             _exitItem.Click += (s, e) => ExitApplication();
@@ -244,6 +230,7 @@ namespace ClipboardBridge.App
                 _receiverItem,
                 new ToolStripSeparator(),
                 _pasteItem,
+                _resendItem,
                 _openDirItem,
                 _settingsItem,
                 new ToolStripSeparator(),
@@ -267,8 +254,17 @@ namespace ClipboardBridge.App
                 _senderItem.Checked = sender;
                 _receiverItem.Checked = !sender;
 
-                _pasteItem.Text = "粘贴最近接收 (" + ActiveHotkeyText() + ")";
                 _pasteItem.Enabled = !sender && _receiver != null && _receiver.HasCompleted;
+
+                bool hasLast = sender && _sender != null && _sender.HasLastJob;
+                string lastName = hasLast ? _sender.LastJobName : null;
+                if (!string.IsNullOrEmpty(lastName) && lastName.Length > 40)
+                {
+                    lastName = lastName.Substring(0, 40) + "…";
+                }
+
+                _resendItem.Text = hasLast ? "重发上一个文件（" + lastName + "）" : "重发上一个文件";
+                _resendItem.Enabled = hasLast;
             }
             catch (Exception ex)
             {
@@ -276,9 +272,80 @@ namespace ClipboardBridge.App
             }
         }
 
+        /// <summary>SenderEngine 分块进度回调：有文字时显示到托盘（NotifyIcon.Text 上限 63 字符），null 恢复默认文案。</summary>
+        private void SetTrayStatus(string text)
+        {
+            if (_tray == null || _disposed)
+            {
+                return;
+            }
+
+            try
+            {
+                if (string.IsNullOrEmpty(text))
+                {
+                    UpdateTrayState();
+                    return;
+                }
+
+                string status = "剪贴桥 - " + text;
+                if (status.Length > 63)
+                {
+                    status = status.Substring(0, 63);
+                }
+
+                _tray.Text = status;
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("更新托盘状态失败：" + ex.Message);
+            }
+        }
+
+        private void OnResendMenuItemClick()
+        {
+            try
+            {
+                if (_sender != null && _sender.ResendLast())
+                {
+                    UpdateTrayState();
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error("重发上一个文件失败", ex);
+                ShowBalloon("重发失败：" + ex.Message, ToolTipIcon.Error, 5000);
+            }
+        }
+
         private void OnTransferCompleted()
         {
             UpdateTrayState();
+        }
+
+        /// <summary>ReceiverEngine 进度回调：在屏幕右下角显示 / 更新 / 隐藏接收进度浮窗（不抢焦点）。</summary>
+        private void OnReceiveProgress(ReceiveProgressInfo info)
+        {
+            if (_disposed || _progressPopup == null)
+            {
+                return;
+            }
+
+            try
+            {
+                if (info == null)
+                {
+                    _progressPopup.HidePopup();
+                }
+                else
+                {
+                    _progressPopup.ShowProgress(info);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("更新接收进度浮窗失败：" + ex.Message);
+            }
         }
 
         private void OnTrayDoubleClick(object sender, EventArgs e)
@@ -351,27 +418,8 @@ namespace ClipboardBridge.App
             }
             else
             {
-                ShowBalloon("接收端：普通复制粘贴不变，按 " + ActiveHotkeyText() + " 还原并粘贴", ToolTipIcon.Info, 3000);
+                ShowBalloon("接收端：收到后自动写回剪贴板，直接 Ctrl+V 粘贴", ToolTipIcon.Info, 3000);
             }
-        }
-
-        private void OnStartupWarningTimerTick(object sender, EventArgs e)
-        {
-            _startupWarningTimer.Stop();
-            if (!string.IsNullOrEmpty(_startupWarning))
-            {
-                ShowBalloon(_startupWarning, ToolTipIcon.Warning, 6000);
-            }
-        }
-
-        private string ActiveHotkeyText()
-        {
-            if (_activeHotkey != null)
-            {
-                return _activeHotkey.ToString();
-            }
-
-            return string.IsNullOrWhiteSpace(_settings.ReceiverHotkey) ? HotkeyRules.DefaultText : _settings.ReceiverHotkey;
         }
 
         // ==================================================================
@@ -391,166 +439,30 @@ namespace ClipboardBridge.App
                 return;
             }
 
-            if (mode == BridgeModes.Receiver)
+            if (mode != BridgeModes.Receiver)
             {
-                // 切回接收端：先尝试注册热键；失败则保持发送端模式并明确告知。
-                HotkeyGesture gesture;
-                if (!HotkeyGesture.TryParse(_settings.ReceiverHotkey, out gesture) || !HotkeyRules.HasRequiredModifier(gesture))
-                {
-                    Log.Warn("无法切换到接收端：设置中的热键无效 " + _settings.ReceiverHotkey);
-                    ShowMessage("无法切换到接收端：设置中的热键无效，请在「设置...」中更换热键。", MessageBoxIcon.Warning);
-                    return;
-                }
-
-                try
-                {
-                    _hotkeys.Unregister(HotkeyId);
-                }
-                catch (Exception ex)
-                {
-                    Log.Warn("注销热键失败：" + ex.Message);
-                }
-
-                if (!TryRegisterSafe(gesture))
-                {
-                    _activeHotkey = null;
-                    Log.Warn("无法切换到接收端：热键 " + gesture + " 注册失败");
-                    ShowMessage("热键 " + gesture + " 注册失败（可能已被其他程序占用），仍保持发送端模式。请在「设置...」中更换接收热键。", MessageBoxIcon.Warning);
-                    UpdateTrayState();
-                    return;
-                }
-
-                _activeHotkey = gesture;
-
-                AppSettings candidate = _settings.Clone();
-                candidate.Mode = BridgeModes.Receiver;
-                _settings = candidate;
-                try
-                {
-                    _store.Save(candidate);
-                }
-                catch (Exception ex)
-                {
-                    Log.Error("保存模式失败", ex);
-                    ShowBalloon("已切换到接收端，但保存设置失败：" + ex.Message, ToolTipIcon.Warning, 5000);
-                }
-
-                UpdateTrayState();
-                ShowModeBalloon();
-                Log.Info("已切换到接收端模式（热键 " + gesture + "）");
-            }
-            else
-            {
-                // 切到发送端：发送端不占用任何全局热键，立即注销；取消进行中的分块发送与待执行粘贴。
-                try
-                {
-                    _hotkeys.Unregister(HotkeyId);
-                }
-                catch (Exception ex)
-                {
-                    Log.Warn("注销热键失败：" + ex.Message);
-                }
-
-                _activeHotkey = null;
+                // 切到发送端：取消进行中的分块发送，隐藏接收进度浮窗。
                 _sender.Cancel();
-                _receiver.CancelPendingPaste();
-
-                AppSettings candidate = _settings.Clone();
-                candidate.Mode = BridgeModes.Sender;
-                _settings = candidate;
-                try
-                {
-                    _store.Save(candidate);
-                }
-                catch (Exception ex)
-                {
-                    Log.Error("保存模式失败", ex);
-                    ShowBalloon("已切换到发送端，但保存设置失败：" + ex.Message, ToolTipIcon.Warning, 5000);
-                }
-
-                UpdateTrayState();
-                ShowModeBalloon();
-                Log.Info("已切换到发送端模式");
-            }
-        }
-
-        // ==================================================================
-        // 全局热键
-        // ==================================================================
-
-        private void RegisterHotkeyForCurrentMode()
-        {
-            _activeHotkey = null;
-            _startupWarning = null;
-            if (_settings.Mode != BridgeModes.Receiver)
-            {
-                // 发送端：不注册、不占用热键。
-                return;
+                OnReceiveProgress(null);
             }
 
-            HotkeyGesture gesture;
-            if (!HotkeyGesture.TryParse(_settings.ReceiverHotkey, out gesture) || !HotkeyRules.HasRequiredModifier(gesture))
-            {
-                Log.Warn("启动时热键无效：" + _settings.ReceiverHotkey);
-                _startupWarning = "热键注册失败，请在设置中更换";
-                return;
-            }
-
+            bool switchingToReceiver = mode == BridgeModes.Receiver;
+            AppSettings candidate = _settings.Clone();
+            candidate.Mode = mode;
+            _settings = candidate;
             try
             {
-                _hotkeys.Unregister(HotkeyId);
+                _store.Save(candidate);
             }
             catch (Exception ex)
             {
-                Log.Warn("注销热键失败：" + ex.Message);
+                Log.Error("保存模式失败", ex);
+                ShowBalloon("已切换到" + (switchingToReceiver ? "接收端" : "发送端") + "，但保存设置失败：" + ex.Message, ToolTipIcon.Warning, 5000);
             }
 
-            if (!TryRegisterSafe(gesture))
-            {
-                Log.Warn("启动时注册热键失败：" + gesture + "（可能被其他程序占用或为系统保留组合）");
-                _startupWarning = "热键注册失败，请在设置中更换";
-                return;
-            }
-
-            _activeHotkey = gesture;
-            Log.Info("已注册全局热键 " + gesture + "（id=" + HotkeyId + "）");
-        }
-
-        private bool TryRegisterSafe(HotkeyGesture gesture)
-        {
-            try
-            {
-                return _hotkeys.TryRegister(HotkeyId, gesture);
-            }
-            catch (Exception ex)
-            {
-                Log.Error("注册全局热键异常：" + gesture, ex);
-                return false;
-            }
-        }
-
-        private void OnHotkeyPressed(object sender, HotkeyPressedEventArgs e)
-        {
-            try
-            {
-                if (e == null || e.Id != HotkeyId)
-                {
-                    return;
-                }
-
-                if (_settings.Mode != BridgeModes.Receiver)
-                {
-                    // 发送端模式下热键已注销，正常不会进入这里。
-                    return;
-                }
-
-                _receiver.PasteLatest();
-            }
-            catch (Exception ex)
-            {
-                Log.Error("热键处理异常", ex);
-                ShowBalloon("粘贴失败：" + ex.Message, ToolTipIcon.Error, 5000);
-            }
+            UpdateTrayState();
+            ShowModeBalloon();
+            Log.Info(switchingToReceiver ? "已切换到接收端模式" : "已切换到发送端模式");
         }
 
         // ==================================================================
@@ -616,8 +528,8 @@ namespace ClipboardBridge.App
         }
 
         /// <summary>
-        /// 应用设置：校验热键 → （仅接收端）注册热键 → 保存 → 按需注销热键/同步自启动 → 更新内存设置与托盘。
-        /// 热键注册失败时恢复旧热键并拒绝应用任何新设置；保存失败时回滚热键注册；自启动同步失败只气泡+日志。
+        /// 应用设置：规范化 → 保存 → 按需取消发送/隐藏进度浮窗、同步自启动 → 更新内存设置与托盘。
+        /// 保存失败拒绝应用；自启动同步失败只气泡+日志。
         /// </summary>
         private bool TryApplySettings(AppSettings rawSettings)
         {
@@ -638,93 +550,6 @@ namespace ClipboardBridge.App
                 return false;
             }
 
-            HotkeyGesture newGesture;
-            if (!HotkeyGesture.TryParse(candidate.ReceiverHotkey, out newGesture) || !HotkeyRules.HasRequiredModifier(newGesture))
-            {
-                Log.Warn("拒绝应用设置：热键无效 " + candidate.ReceiverHotkey);
-                ShowMessage("热键无效：请设置包含 Ctrl、Alt 或 Win 的组合键（例如 Ctrl+Alt+V）。", MessageBoxIcon.Warning);
-                return false;
-            }
-
-            HotkeyGesture oldActive = _activeHotkey;
-            HotkeyGesture oldConfigured = null;
-            HotkeyGesture.TryParse(_settings.ReceiverHotkey, out oldConfigured);
-
-            bool targetReceiver = candidate.Mode == BridgeModes.Receiver;
-            bool registerAttempted = false;
-            bool hotkeyUnavailable = false;
-
-            if (targetReceiver)
-            {
-                if (oldActive != null && oldActive.Equals(newGesture))
-                {
-                    // 同一组合已注册，保持不动。
-                }
-                else if (_settings.Mode == BridgeModes.Receiver && oldActive == null && oldConfigured != null && oldConfigured.Equals(newGesture))
-                {
-                    // 之前就没注册成功（例如启动时被占用），本次也没有更换热键：再尝试注册一次；
-                    // 成功则恢复可用，仍失败也不因此阻塞其它设置的保存，只再次提示。
-                    registerAttempted = true;
-                    try
-                    {
-                        _hotkeys.Unregister(HotkeyId);
-                    }
-                    catch (Exception ex)
-                    {
-                        Log.Warn("注销热键失败：" + ex.Message);
-                    }
-
-                    if (TryRegisterSafe(newGesture))
-                    {
-                        _activeHotkey = newGesture;
-                        Log.Info("重试注册热键成功：" + newGesture);
-                    }
-                    else
-                    {
-                        _activeHotkey = null;
-                        hotkeyUnavailable = true;
-                    }
-                }
-                else
-                {
-                    registerAttempted = true;
-                    try
-                    {
-                        _hotkeys.Unregister(HotkeyId);
-                    }
-                    catch (Exception ex)
-                    {
-                        Log.Warn("注销旧热键失败：" + ex.Message);
-                    }
-
-                    if (!TryRegisterSafe(newGesture))
-                    {
-                        bool restored = false;
-                        if (oldActive != null)
-                        {
-                            try
-                            {
-                                _hotkeys.Unregister(HotkeyId);
-                            }
-                            catch
-                            {
-                                // 忽略。
-                            }
-
-                            restored = TryRegisterSafe(oldActive);
-                        }
-
-                        _activeHotkey = restored ? oldActive : null;
-                        Log.Warn("设置未应用：热键 " + newGesture + " 注册失败" + (restored ? "，已恢复原热键 " + oldActive : "，原热键未能恢复"));
-                        ShowMessage("热键 " + newGesture + " 注册失败（可能已被其他程序占用），新设置未应用。", MessageBoxIcon.Warning);
-                        return false;
-                    }
-
-                    _activeHotkey = newGesture;
-                }
-            }
-
-            // 保存设置（失败则回滚热键注册并拒绝应用）。
             try
             {
                 _store.Save(candidate);
@@ -732,46 +557,11 @@ namespace ClipboardBridge.App
             catch (Exception ex)
             {
                 Log.Error("保存设置失败", ex);
-                if (registerAttempted)
-                {
-                    try
-                    {
-                        _hotkeys.Unregister(HotkeyId);
-                    }
-                    catch
-                    {
-                        // 忽略。
-                    }
-
-                    bool restored = false;
-                    if (oldActive != null)
-                    {
-                        restored = TryRegisterSafe(oldActive);
-                    }
-
-                    _activeHotkey = restored ? oldActive : null;
-                }
-
                 ShowMessage("保存设置失败：" + ex.Message, MessageBoxIcon.Error);
                 return false;
             }
 
             bool modeChanged = !string.Equals(_settings.Mode, candidate.Mode, StringComparison.Ordinal);
-
-            // 目标为发送端：发送端不持有全局热键，注销。
-            if (!targetReceiver && _activeHotkey != null)
-            {
-                try
-                {
-                    _hotkeys.Unregister(HotkeyId);
-                }
-                catch (Exception ex)
-                {
-                    Log.Warn("注销热键失败：" + ex.Message);
-                }
-
-                _activeHotkey = null;
-            }
 
             if (modeChanged)
             {
@@ -784,7 +574,7 @@ namespace ClipboardBridge.App
                     // 忽略。
                 }
 
-                _receiver.CancelPendingPaste();
+                OnReceiveProgress(null);
             }
 
             // 开机自启动同步：只有在开关状态变化或保持开启时写注册表；失败只提示气泡并记日志。
@@ -806,16 +596,11 @@ namespace ClipboardBridge.App
 
             _settings = candidate;
             UpdateTrayState();
-            Log.Info("设置已应用（模式=" + candidate.Mode + "，热键=" + candidate.ReceiverHotkey + "，热键已注册=" + (_activeHotkey != null) + "）");
+            Log.Info("设置已应用（模式=" + candidate.Mode + "）");
 
             if (modeChanged)
             {
                 ShowModeBalloon();
-            }
-
-            if (hotkeyUnavailable)
-            {
-                ShowBalloon("热键注册失败，请在设置中更换", ToolTipIcon.Warning, 6000);
             }
 
             if (autoStartFailed)
@@ -875,12 +660,8 @@ namespace ClipboardBridge.App
                 _pendingValid = true;
                 _readAttempts = 0;
 
-                // 分块发送期间出现外部复制：立即终止分块循环，不覆盖用户的新内容。
-                if (_sender.IsSending)
-                {
-                    _sender.Cancel();
-                    Log.Info("检测到外部复制，已终止进行中的分块发送");
-                }
+                // 分块发送期间出现外部复制：立即中断当前任务并提示，用户的新内容不会被覆盖。
+                _sender.NotifyExternalCopy();
 
                 // 等约 50ms 再读，避开源程序尚未释放剪贴板；读取被占用时由 Timer tick 重试。
                 _clipboardTimer.Stop();
@@ -921,11 +702,7 @@ namespace ClipboardBridge.App
                     _pendingValid = true;
                     _readAttempts = 0;
 
-                    if (_sender.IsSending)
-                    {
-                        _sender.Cancel();
-                        Log.Info("检测到外部复制，已终止进行中的分块发送");
-                    }
+                    _sender.NotifyExternalCopy();
 
                     _clipboardTimer.Interval = ClipboardReadRetryDelayMs;
                     _clipboardTimer.Start();
@@ -1031,9 +808,6 @@ namespace ClipboardBridge.App
                     _clipboardTimer.Stop();
                     _clipboardTimer.Tick -= OnClipboardTimerTick;
                     _clipboardTimer.Dispose();
-                    _startupWarningTimer.Stop();
-                    _startupWarningTimer.Tick -= OnStartupWarningTimerTick;
-                    _startupWarningTimer.Dispose();
                 }
                 catch (Exception ex)
                 {
@@ -1050,20 +824,6 @@ namespace ClipboardBridge.App
                     catch (Exception ex)
                     {
                         Log.Warn("释放剪贴板监听失败：" + ex.Message);
-                    }
-                }
-
-                if (_hotkeys != null)
-                {
-                    try
-                    {
-                        _hotkeys.HotkeyPressed -= OnHotkeyPressed;
-                        _hotkeys.UnregisterAll();
-                        _hotkeys.Dispose();
-                    }
-                    catch (Exception ex)
-                    {
-                        Log.Warn("释放热键管理器失败：" + ex.Message);
                     }
                 }
 
@@ -1088,6 +848,20 @@ namespace ClipboardBridge.App
                     catch (Exception ex)
                     {
                         Log.Warn("释放接收端失败：" + ex.Message);
+                    }
+                }
+
+                if (_progressPopup != null)
+                {
+                    try
+                    {
+                        _progressPopup.Close();
+                        _progressPopup.Dispose();
+                        _progressPopup = null;
+                    }
+                    catch (Exception ex)
+                    {
+                        Log.Warn("释放接收进度浮窗失败：" + ex.Message);
                     }
                 }
 

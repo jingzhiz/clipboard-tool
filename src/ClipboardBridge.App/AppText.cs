@@ -1,67 +1,11 @@
 using System;
 using System.Globalization;
 using System.Windows.Forms;
-using ClipboardBridge.Native;
 
 namespace ClipboardBridge.App
 {
     /// <summary>托盘气泡回调。所有实现都必须吞掉自身异常，绝不向上抛。</summary>
     internal delegate void BalloonCallback(string text, ToolTipIcon icon = ToolTipIcon.Info, int timeoutMs = 3000);
-
-    /// <summary>热键相关的 UI 层规则（至少含 Ctrl / Alt / Win 之一；可捕获的按键范围）。</summary>
-    internal static class HotkeyRules
-    {
-        public const string DefaultText = "Ctrl+Alt+V";
-
-        public static bool HasRequiredModifier(HotkeyGesture gesture)
-        {
-            return gesture != null &&
-                   (gesture.Modifiers & (HotkeyModifiers.Control | HotkeyModifiers.Alt | HotkeyModifiers.Windows)) != 0;
-        }
-
-        /// <summary>只接受字母、数字、小键盘数字与 F1-F24，保证 ToString/Parse 往返稳定。</summary>
-        public static bool IsAllowedCaptureKey(Keys key)
-        {
-            if (key >= Keys.A && key <= Keys.Z)
-            {
-                return true;
-            }
-
-            if (key >= Keys.D0 && key <= Keys.D9)
-            {
-                return true;
-            }
-
-            if (key >= Keys.NumPad0 && key <= Keys.NumPad9)
-            {
-                return true;
-            }
-
-            int value = (int)key;
-            return value >= (int)Keys.F1 && value <= (int)Keys.F24;
-        }
-
-        public static bool IsModifierKey(Keys key)
-        {
-            switch (key)
-            {
-                case Keys.ShiftKey:
-                case Keys.ControlKey:
-                case Keys.Menu:
-                case Keys.LWin:
-                case Keys.RWin:
-                case Keys.LShiftKey:
-                case Keys.RShiftKey:
-                case Keys.LControlKey:
-                case Keys.RControlKey:
-                case Keys.LMenu:
-                case Keys.RMenu:
-                    return true;
-                default:
-                    return false;
-            }
-        }
-    }
 
     /// <summary>纯展示用的格式化，不涉及任何剪贴板正文。</summary>
     internal static class Formatting
@@ -97,6 +41,23 @@ namespace ClipboardBridge.App
         public static long KiloFromChars(long chars)
         {
             return Math.Max(1L, (chars + 1023L) / 1024L);
+        }
+
+        /// <summary>信封体积（按字符数）：≥ 1 MB 显示一位小数的 MB，否则显示整数 KB。用于气泡与日志。</summary>
+        public static string EnvelopeSize(long chars)
+        {
+            if (chars < 0)
+            {
+                chars = 0;
+            }
+
+            const long oneMegabyte = 1024L * 1024L;
+            if (chars >= oneMegabyte)
+            {
+                return (chars / (double)oneMegabyte).ToString("0.#", CultureInfo.InvariantCulture) + " MB";
+            }
+
+            return KiloFromChars(chars).ToString(CultureInfo.InvariantCulture) + " KB";
         }
 
         /// <summary>气泡文本限制在 250 字符内，避免 ShowBalloonTip 因超长抛异常。</summary>

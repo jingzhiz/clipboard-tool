@@ -11,3 +11,4 @@
 TestResults/
 artifacts/
 .tmp/
+.tmp-tests/

@@ -57,21 +57,9 @@ namespace ClipboardBridge.Native.Tests
 
             try
             {
-                runner.Run("HotkeyGesture: 解析与固定顺序格式化", HotkeyGestureTests.ParsesAndFormats);
-                runner.Run("HotkeyGesture: 仅 Shift 与各类按键名", HotkeyGestureTests.ParsesShiftOnlyAndVariousKeys);
-                runner.Run("HotkeyGesture: 拒绝非法输入", HotkeyGestureTests.RejectsInvalidInput);
-                runner.Run("HotkeyGesture: TryParse 成功/失败语义", HotkeyGestureTests.TryParseSemantics);
-                runner.Run("HotkeyGesture: Equals/GetHashCode/Parse-ToString 往返", HotkeyGestureTests.EqualityAndRoundTrip);
-
-                runner.Run("InputSimulator: Win32 INPUT 结构布局（随进程位数）", InputSimulatorTests.InputStructureLayoutMatchesPlatform);
-                runner.Run("InputSimulator: AreModifiersDown/GetForegroundWindow 基本调用", InputSimulatorTests.BasicCalls);
-
                 runner.Run("SingleInstance: 首实例/次实例/Dispose 释放", SingleInstanceTests.DetectsAndReleases);
 
                 runner.Run("AutoStartManager: HKCU Run 独立测试值读写与清理", AutoStartManagerTests.WritesReadsAndRemovesValue);
-
-                runner.Run("HotkeyManager: 注册/替换/释放", HotkeyManagerTests.RegistersReplacesAndUnregisters);
-                runner.Run("HotkeyManager: 隐藏窗口与 WM_HOTKEY 事件线程", HotkeyManagerTests.RaisesHotkeyPressedOnMessageLoopThread);
 
                 runner.Run("ClipboardSequence: Get 可调用并返回非 0 序列号", ClipboardTests.SequenceReportsValue);
                 runner.Run("ClipboardWatcher: 隐藏窗口与 WM_CLIPBOARDUPDATE 事件接线（合成消息，不写剪贴板）",

@@ -448,37 +448,4 @@ namespace ClipboardBridge.QA
         }
     }
 
-    /// <summary>假输入平台：可控制修饰键、前台窗口、SendCtrlV 结果，并记录调用次数。</summary>
-    internal sealed class FakeInputPlatform : IInputPlatform, IDisposable
-    {
-        public void Dispose()
-        {
-        }
-
-        public bool ModifiersDown;
-        public IntPtr Foreground = new IntPtr(0x00010001);
-        public bool SendResult = true;
-
-        public int ModifierQueries;
-        public int ForegroundQueries;
-        public int SendCtrlVCalls;
-
-        public bool AreModifiersDown()
-        {
-            ModifierQueries++;
-            return ModifiersDown;
-        }
-
-        public IntPtr GetForegroundWindow()
-        {
-            ForegroundQueries++;
-            return Foreground;
-        }
-
-        public bool SendCtrlV()
-        {
-            SendCtrlVCalls++;
-            return SendResult;
-        }
-    }
 }

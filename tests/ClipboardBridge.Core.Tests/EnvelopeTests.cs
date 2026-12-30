@@ -226,6 +226,39 @@ namespace ClipboardBridge.Core.Tests
             Assert.Equal(1, EnvelopeCodec.EncodeParts(package, 0).Count, "single block should still work");
         }
 
+        public static void ThresholdOverloadChunksOnlyAboveThreshold()
+        {
+            byte[] payload = TestUtil.RandomBytes(100000, 77);
+            var package = new TransferPackage { Kind = TransferKind.Image, Name = "阈值.png", Payload = payload };
+            string single = EnvelopeCodec.EncodeParts(package, 0)[0];
+            int singleLength = single.Length;
+            Assert.True(singleLength > 1000, "single envelope should be big enough to split");
+
+            // 阈值刚好等于整份信封长度 → 不超过，单块写入，且与不带阈值的单块一致
+            List<string> atThreshold = EnvelopeCodec.EncodeParts(package, singleLength, 4000);
+            Assert.Equal(1, atThreshold.Count);
+            Assert.Equal(TestUtil.GetD(single), TestUtil.GetD(atThreshold[0]), "ID differs per encode; D must be identical");
+
+            // 阈值比整份信封小 1 → 超过，按每块 ≤ 4000 分块
+            List<string> above = EnvelopeCodec.EncodeParts(package, singleLength - 1, 4000);
+            Assert.True(above.Count > 1, "expected chunking once the envelope exceeds the threshold");
+            EnvelopePart first = TestUtil.ParseOne(above[0]);
+            Assert.Equal(above.Count, first.Total);
+            Assert.True(first.Data.Length <= 4000, "chunk D length out of range: " + first.Data.Length);
+            var joined = new StringBuilder();
+            foreach (string envelope in above)
+            {
+                joined.Append(TestUtil.GetD(envelope));
+            }
+            Assert.Equal(TestUtil.GetD(single), joined.ToString(), "chunk D concatenation must equal the single-block D");
+
+            // 阈值 ≤ 0 或每块 ≤ 0 时退化为原语义（阈值无效 → 只要给了每块大小就分块）
+            Assert.Equal(1, EnvelopeCodec.EncodeParts(package, 0, 0).Count);
+            Assert.Equal(1, EnvelopeCodec.EncodeParts(package, singleLength, 0).Count);
+            Assert.True(EnvelopeCodec.EncodeParts(package, 0, 4000).Count > 1);
+            Assert.True(EnvelopeCodec.EncodeParts(package, -5, 4000).Count > 1);
+        }
+
         public static void ChunkBoundariesAtArbitraryPositions()
         {
             byte[] payload = TestUtil.RandomBytes(5000, 104);

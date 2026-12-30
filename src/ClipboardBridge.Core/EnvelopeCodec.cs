@@ -42,6 +42,20 @@ namespace ClipboardBridge.Core
         /// </summary>
         public static List<string> EncodeParts(TransferPackage package, int maxPayloadChars)
         {
+            return EncodeCore(package, 0, maxPayloadChars);
+        }
+
+        /// <summary>
+        /// 带分块阈值的编码：整份信封（含头部）不超过 thresholdChars 时单块写入，超过才按每块 ≤ maxPayloadChars 分块。
+        /// maxPayloadChars &lt;= 0 或 thresholdChars &lt;= 0 时等同 <see cref="EncodeParts(TransferPackage, int)"/>。不修改 package。
+        /// </summary>
+        public static List<string> EncodeParts(TransferPackage package, int thresholdChars, int maxPayloadChars)
+        {
+            return EncodeCore(package, thresholdChars, maxPayloadChars);
+        }
+
+        private static List<string> EncodeCore(TransferPackage package, int thresholdChars, int maxPayloadChars)
+        {
             if (package == null)
             {
                 throw new EnvelopeFormatException("要编码的传输包为空");
@@ -76,6 +90,28 @@ namespace ClipboardBridge.Core
             string encodedData = ToBase64Url(compressed);
             string id = NewId();
 
+            // 单块信封的头部（前缀 + ID/P=1/N=1/T/NM/SM/SZ/Z=G|D=）：先按单块拼一次量出精确长度，再决定是否需要分块。
+            int headerChars = (Prefix + "ID=" + id + "|P=1|N=1|T=" + kindChar + "|NM=" + encodedName + "|SM=" + hash
+                + "|SZ=" + payload.LongLength.ToString(CultureInfo.InvariantCulture) + "|Z=G|D=").Length;
+            bool thresholdExceeded = false;
+            if (maxPayloadChars > 0 && thresholdChars > 0)
+            {
+                if (headerChars + encodedData.Length <= thresholdChars)
+                {
+                    maxPayloadChars = 0;
+                }
+                else
+                {
+                    // 超过阈值就是要分块：若每块大小足以装下整份载荷（例如阈值 10 MB、每块 3 MB、
+                    // 信封 11 MB），按块大小向上取整会得到 1 块，这里改为至少拆成两块。
+                    thresholdExceeded = true;
+                    if (maxPayloadChars >= encodedData.Length)
+                    {
+                        maxPayloadChars = Math.Max(1, encodedData.Length / 2);
+                    }
+                }
+            }
+
             int totalParts;
             if (maxPayloadChars <= 0)
             {
@@ -90,6 +126,15 @@ namespace ClipboardBridge.Core
                 }
 
                 totalParts = (int)Math.Max(1L, count);
+                if (thresholdExceeded && totalParts < 2)
+                {
+                    totalParts = 2;
+                    int half = Math.Max(1, encodedData.Length / 2);
+                    if (half < maxPayloadChars)
+                    {
+                        maxPayloadChars = half;
+                    }
+                }
             }
 
             var parts = new List<string>(totalParts);

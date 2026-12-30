@@ -524,7 +524,7 @@ namespace ClipboardBridge.QA
         }
 
         // ==================================================================
-        // 真实热键触发（把 Ctrl+Alt+Shift+F11 发给系统；目标窗口必须在前台）
+        // 真实按键发送（把 Ctrl+V 发给系统；目标窗口必须在前台）
         // ==================================================================
         private static int SendHotkey(string[] args)
         {
@@ -533,13 +533,31 @@ namespace ClipboardBridge.QA
                 throw new ArgumentException("send-hotkey <gesture>");
             }
 
-            HotkeyGesture gesture = HotkeyGesture.Parse(args[2]);
+            string text = args[2] ?? string.Empty;
             var vks = new List<byte>();
-            if ((gesture.Modifiers & HotkeyModifiers.Control) != 0) vks.Add(0x11);
-            if ((gesture.Modifiers & HotkeyModifiers.Alt) != 0) vks.Add(0x12);
-            if ((gesture.Modifiers & HotkeyModifiers.Shift) != 0) vks.Add(0x10);
-            if ((gesture.Modifiers & HotkeyModifiers.Windows) != 0) vks.Add(0x5B);
-            vks.Add((byte)((int)gesture.Key & 0xFF));
+            string keyPart = text;
+            if (text.StartsWith("Ctrl+", StringComparison.OrdinalIgnoreCase))
+            {
+                vks.Add(0x11);
+                keyPart = text.Substring(5);
+            }
+            else if (text.StartsWith("Alt+", StringComparison.OrdinalIgnoreCase))
+            {
+                vks.Add(0x12);
+                keyPart = text.Substring(4);
+            }
+            else if (text.StartsWith("Shift+", StringComparison.OrdinalIgnoreCase))
+            {
+                vks.Add(0x10);
+                keyPart = text.Substring(6);
+            }
+
+            if (!Keys.TryParse(keyPart, true, out Keys key))
+            {
+                throw new ArgumentException("无法识别的按键：" + text);
+            }
+
+            vks.Add((byte)((int)key & 0xFF));
 
             const uint Up = 0x0002;
             foreach (byte vk in vks)
@@ -555,8 +573,7 @@ namespace ClipboardBridge.QA
                 System.Threading.Thread.Sleep(15);
             }
 
-            Console.WriteLine("OK " + gesture);
+            Console.WriteLine("OK " + text);
             return 0;
-        }
-    }
+        }    }
 }

@@ -12,7 +12,6 @@ namespace ClipboardBridge.Core
     /// </summary>
     public sealed class SettingsStore
     {
-        private const string DefaultHotkey = "Ctrl+Alt+V";
         private static readonly UTF8Encoding StrictUtf8 = new UTF8Encoding(false, true);
 
         private readonly string _filePath;
@@ -108,6 +107,11 @@ namespace ClipboardBridge.Core
                     settings.ChunkingEnabled = dto.ChunkingEnabled.Value;
                 }
 
+                if (dto.ChunkThresholdMegabytes.HasValue)
+                {
+                    settings.ChunkThresholdMegabytes = dto.ChunkThresholdMegabytes.Value;
+                }
+
                 if (dto.ChunkPayloadChars.HasValue)
                 {
                     settings.ChunkPayloadChars = dto.ChunkPayloadChars.Value;
@@ -118,14 +122,61 @@ namespace ClipboardBridge.Core
                     settings.ChunkIntervalMs = dto.ChunkIntervalMs.Value;
                 }
 
-                if (dto.ReceiverHotkey != null)
+                // chunkRepeatRounds 已废弃（分块改为只发一遍，丢块靠托盘“重发上一个文件”补），旧值读取后丢弃；
+                // 它只作为“上一版文件”的标志：有它（或本版的 chunkThresholdMegabytes）时尊重用户显式关闭分块的选择。
+                bool currentFormat = dto.ChunkThresholdMegabytes.HasValue;
+                bool modernFile = currentFormat || dto.ChunkRepeatRounds.HasValue;
+
+                if (!modernFile)
                 {
-                    settings.ReceiverHotkey = dto.ReceiverHotkey;
+                    // 旧版本把“分块发送”默认关闭；新版本改为默认自动分块，升级时一次性打开，免得老用户还得手动进设置。
+                    if (!dto.ChunkingEnabled.HasValue || !dto.ChunkingEnabled.Value)
+                    {
+                        settings.ChunkingEnabled = true;
+                    }
                 }
 
-                if (dto.RestoreClipboardAfterPaste.HasValue)
+                if (!currentFormat)
                 {
-                    settings.RestoreClipboardAfterPaste = dto.RestoreClipboardAfterPaste.Value;
+                    // 旧版本把默认值原样写进了设置文件（5 MB / 100 万字符，更早是 30 万），分块又碎又慢。
+                    // 值仍等于旧默认值时视为“用户没改过”，一次性升级到新默认；用户自己填过的其他值不动。
+                    if (dto.ChunkPayloadChars.HasValue
+                        && (dto.ChunkPayloadChars.Value == 5 * AppSettings.CharsPerMegabyte
+                            || dto.ChunkPayloadChars.Value == 1000000
+                            || dto.ChunkPayloadChars.Value == 300000))
+                    {
+                        settings.ChunkPayloadChars = AppSettings.DefaultChunkPayloadChars;
+                    }
+                }
+
+                // 旧版本把默认值原样写进了设置文件（5 MB / 100 万字符 / 500 ms，更早是 30 万 / 800 ms），分块又碎又慢。
+                // 块间隔不再提供设置，旧默认值（500 / 800 ms）同样视为没改过。
+                if (dto.ChunkIntervalMs.HasValue
+                    && (dto.ChunkIntervalMs.Value == 500 || dto.ChunkIntervalMs.Value == 800))
+                {
+                    settings.ChunkIntervalMs = AppSettings.DefaultChunkIntervalMs;
+                }
+
+                if (dto.TextOnlyClipboardWrite.HasValue)
+                {
+                    settings.TextOnlyClipboardWrite = dto.TextOnlyClipboardWrite.Value;
+                }
+
+                if (dto.RestoreNativeAfterSend.HasValue)
+                {
+                    settings.RestoreNativeAfterSend = dto.RestoreNativeAfterSend.Value;
+                }
+
+                // receiverHotkey / restoreClipboardAfterPaste：接收端热键已移除，旧文件里的这两个值读取后直接丢弃。
+
+                if (dto.AutoRestoreOnReceive.HasValue)
+                {
+                    settings.AutoRestoreOnReceive = dto.AutoRestoreOnReceive.Value;
+                }
+
+                if (dto.ReceiveRetentionDays.HasValue)
+                {
+                    settings.ReceiveRetentionDays = dto.ReceiveRetentionDays.Value;
                 }
 
                 if (dto.AutoStart.HasValue)
@@ -242,9 +293,7 @@ namespace ClipboardBridge.Core
                 ? settings.ImageEncoding
                 : "auto";
 
-            string hotkey = string.IsNullOrWhiteSpace(settings.ReceiverHotkey)
-                ? DefaultHotkey
-                : settings.ReceiverHotkey.Trim();
+            int retentionDays = AppSettings.NormalizeRetentionDays(settings.ReceiveRetentionDays);
 
             return new AppSettings
             {
@@ -256,10 +305,13 @@ namespace ClipboardBridge.Core
                 MaxImageDimension = Clamp(settings.MaxImageDimension, 0, 16384),
                 MaxAutoPackMegabytes = Clamp(settings.MaxAutoPackMegabytes, 1, 100),
                 ChunkingEnabled = settings.ChunkingEnabled,
-                ChunkPayloadChars = Clamp(settings.ChunkPayloadChars, 10000, 5000000),
+                ChunkThresholdMegabytes = Clamp(settings.ChunkThresholdMegabytes, 1, 100),
+                ChunkPayloadChars = Clamp(settings.ChunkPayloadChars, 10000, AppSettings.MaxChunkPayloadChars),
                 ChunkIntervalMs = Clamp(settings.ChunkIntervalMs, 200, 5000),
-                ReceiverHotkey = hotkey,
-                RestoreClipboardAfterPaste = settings.RestoreClipboardAfterPaste,
+                TextOnlyClipboardWrite = settings.TextOnlyClipboardWrite,
+                RestoreNativeAfterSend = settings.RestoreNativeAfterSend,
+                AutoRestoreOnReceive = settings.AutoRestoreOnReceive,
+                ReceiveRetentionDays = retentionDays,
                 AutoStart = settings.AutoStart,
                 AllowExecutablePaste = settings.AllowExecutablePaste
             };
@@ -308,12 +360,32 @@ namespace ClipboardBridge.Core
             [DataMember(Name = "chunkingEnabled")]
             public bool? ChunkingEnabled { get; set; }
 
+            [DataMember(Name = "chunkThresholdMegabytes")]
+            public int? ChunkThresholdMegabytes { get; set; }
+
             [DataMember(Name = "chunkPayloadChars")]
             public int? ChunkPayloadChars { get; set; }
 
             [DataMember(Name = "chunkIntervalMs")]
             public int? ChunkIntervalMs { get; set; }
 
+            /// <summary>已废弃（分块不再循环重发）；只用来识别上一版设置文件，读取后丢弃。</summary>
+            [DataMember(Name = "chunkRepeatRounds")]
+            public int? ChunkRepeatRounds { get; set; }
+
+            [DataMember(Name = "textOnlyClipboardWrite")]
+            public bool? TextOnlyClipboardWrite { get; set; }
+
+            [DataMember(Name = "restoreNativeAfterSend")]
+            public bool? RestoreNativeAfterSend { get; set; }
+
+            [DataMember(Name = "autoRestoreOnReceive")]
+            public bool? AutoRestoreOnReceive { get; set; }
+
+            [DataMember(Name = "receiveRetentionDays")]
+            public int? ReceiveRetentionDays { get; set; }
+
+            // 已废弃：接收端热键与“粘贴后恢复信封”已移除，仅为兼容旧 settings.json 保留（读取后忽略）。
             [DataMember(Name = "receiverHotkey")]
             public string ReceiverHotkey { get; set; }
 

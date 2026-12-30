@@ -1,12 +1,12 @@
 ﻿param(
     [string]$Exe = '',
-    [switch]$KeepData,
-    [int]$TargetTimeoutSeconds = 15
+    [switch]$KeepData
 )
 
 # 剪贴桥真实端到端验收（需已解锁的交互式桌面）：
-#   发送端真实复制文件/Bitmap/PNG-only → 真实剪贴板出现信封且保留原格式；
-#   接收端真实文本/图片/多块文件信封 → 真实全局热键 → 真实目标窗口收到 SendInput 的 Ctrl+V 粘贴 → 落盘/恢复。
+#   发送端真实复制文件/Bitmap/PNG-only → 真实剪贴板出现信封文本（兼容模式同时保留原格式）；
+#   接收端真实文本/图片/多块文件信封 → 收齐后自动写回系统原生剪贴板 → 落盘/校验/保留期清理。
+# 当前版本不注册全局热键、不模拟按键；接收端由程序自动把原生内容写回剪贴板，用户自己按 Ctrl+V。
 # 本脚本独占剪贴板；开始前快照并在结束后尽量恢复原始剪贴板，全程不触碰 Snipaste 进程。
 $ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent $PSScriptRoot
@@ -24,14 +24,10 @@ $snapDir = Join-Path $work 'orig-clipboard'
 New-Item -ItemType Directory -Force -Path $dataDir, $fixtures | Out-Null
 $env:CLIPBOARD_BRIDGE_DATA = $dataDir
 $settingsPath = Join-Path $dataDir 'settings.json'
-$hotkey = 'Ctrl+Alt+Shift+F11'
 
 $script:pass = 0
 $script:fail = 0
 $script:appPid = $null
-$script:targetOut = $null
-$script:targetReady = $null
-$script:targetProc = $null
 
 function Check([string]$name, [bool]$condition, [string]$detail = '') {
     if ($condition) {
@@ -80,7 +76,18 @@ function Wait-LogContains([string]$needle, [int]$seconds = 8) {
     return $false
 }
 
-function Write-Settings([string]$mode, [bool]$restore = $true, [bool]$allowExecutable = $false) {
+function Wait-For([scriptblock]$probe, [int]$seconds = 8) {
+    $sw = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($sw.Elapsed.TotalSeconds -lt $seconds) {
+        if (& $probe) { return $true }
+        Start-Sleep -Milliseconds 150
+    }
+    return $false
+}
+
+# 写设置文件。mode=sender 时用兼容模式（textOnlyClipboardWrite=false）以便同时观察原格式保留；
+# 关闭发送后还原（restoreNativeAfterSend=false），避免发送端测试期间剪贴板被还原为原生内容。
+function Write-Settings([string]$mode, [bool]$autoRestore = $true, [bool]$allowExecutable = $false, [bool]$textOnlyWrite = $true, [bool]$restoreNative = $false) {
     $s = [ordered]@{
         mode = $mode
         autoPackFiles = $true
@@ -88,12 +95,15 @@ function Write-Settings([string]$mode, [bool]$restore = $true, [bool]$allowExecu
         imageEncoding = 'auto'
         jpegQuality = 90
         maxImageDimension = 0
-        maxAutoPackMegabytes = 10
-        chunkingEnabled = $false
-        chunkPayloadChars = 300000
-        chunkIntervalMs = 800
-        receiverHotkey = $hotkey
-        restoreClipboardAfterPaste = $restore
+        maxAutoPackMegabytes = 50
+        chunkingEnabled = $true
+        chunkThresholdMegabytes = 10
+        chunkPayloadChars = 3145728
+        chunkIntervalMs = 300
+        textOnlyClipboardWrite = $textOnlyWrite
+        restoreNativeAfterSend = $restoreNative
+        autoRestoreOnReceive = $autoRestore
+        receiveRetentionDays = 3
         autoStart = $false
         allowExecutablePaste = $allowExecutable
     }
@@ -140,83 +150,6 @@ function Wait-ClipboardEnvelope([string]$name, [int]$seconds = 8) {
     return $null
 }
 
-function Start-Target([string]$name) {
-    $script:targetOut = Join-Path $work ($name + '-paste.json')
-    $script:targetReady = $script:targetOut + '.ready'
-    Remove-Item -LiteralPath $script:targetOut, $script:targetReady -ErrorAction SilentlyContinue
-    # 注意：Start-Process 的 -ArgumentList 数组不会给含空格的路径加引号，这里手工拼成带引号的单字符串。
-    $argLine = '--e2e-target "' + $script:targetOut + '" --timeout ' + $TargetTimeoutSeconds + ' --send-hotkey ' + $hotkey
-    $script:targetProc = Start-Process -FilePath $qa -ArgumentList $argLine -PassThru
-
-    $sw = [System.Diagnostics.Stopwatch]::StartNew()
-    $ready = $false
-    while ($sw.Elapsed.TotalSeconds -lt 10) {
-        if ($script:targetProc.HasExited) { break }
-        if (Test-Path -LiteralPath $script:targetReady) {
-            try {
-                $r = Read-Json $script:targetReady
-                if ($r.foreground -eq $true) { $ready = $true; break }
-            }
-            catch {
-                # ready 文件可能正在写入。
-            }
-
-            try {
-                $ws = New-Object -ComObject WScript.Shell
-                [void]$ws.AppActivate('ClipboardBridge QA 粘贴目标')
-            }
-            catch {
-                # 忽略。
-            }
-        }
-
-        Start-Sleep -Milliseconds 200
-    }
-
-    if ($ready) { Write-Host "       target ready: pid=$($script:targetProc.Id)" }
-    else { Write-Host "       target NOT ready/foreground: exited=$($script:targetProc.HasExited)" }
-    return $ready
-}
-
-function Wait-TargetResult([int]$seconds = 8) {
-    $sw = [System.Diagnostics.Stopwatch]::StartNew()
-    while ($sw.Elapsed.TotalSeconds -lt $seconds) {
-        if (Test-Path -LiteralPath $script:targetOut) {
-            try { return Read-Json $script:targetOut }
-            catch {
-                # 可能正在写入，稍后重试。
-            }
-        }
-
-        if ($script:targetProc -ne $null -and $script:targetProc.HasExited -and -not (Test-Path -LiteralPath $script:targetOut)) {
-            return $null
-        }
-
-        Start-Sleep -Milliseconds 150
-    }
-    return $null
-}
-
-function Stop-Target {
-    if ($script:targetProc -ne $null) {
-        try {
-            if (-not $script:targetProc.HasExited) { Stop-Process -Id $script:targetProc.Id -Force -ErrorAction SilentlyContinue }
-        }
-        catch {
-            # 忽略。
-        }
-
-        $script:targetProc = $null
-        Start-Sleep -Milliseconds 250
-    }
-}
-
-function Get-TargetText {
-    $p = $script:targetOut + '.txt'
-    if ($script:targetOut -ne $null -and (Test-Path -LiteralPath $p)) { return [IO.File]::ReadAllText($p, $utf8) }
-    return $null
-}
-
 $originalSnapshotted = $false
 $originalRestored = $false
 try {
@@ -249,15 +182,14 @@ try {
     [IO.File]::WriteAllText($textFile, $message, $utf8)
 
     # ------------------------------------------------------------------
-    # 2. 发送端（真实剪贴板）
+    # 2. 发送端（真实剪贴板，兼容模式：信封文本 + 原格式）
     # ------------------------------------------------------------------
-    Write-Settings 'sender'
+    Write-Settings 'sender' $true $false $false $false
     $app = Start-App
     Start-Sleep -Seconds 3
     $app.Refresh()
     Check 'Sender: 真实 App 启动后存活' (-not $app.HasExited)
     Check 'Sender: 日志含启动记录（mode=sender）' (Wait-LogContains '剪贴桥已启动（模式=sender' 3)
-    Check 'Sender: 发送端未注册全局热键' (-not (Read-Log).Contains('已注册全局热键'))
 
     # 2a. 复制文件/文件夹
     Invoke-Qa set-files $folder $topFile | Out-Null
@@ -271,7 +203,7 @@ try {
     if ($d -ne $null) {
         $t = Get-DumpText 's-files'
         Check 'Sender: 信封为单块 Files（P=1,N=1,T=F）' ([regex]::IsMatch($t, '^@@XCB1\|ID=[0-9a-f]{16}\|P=1\|N=1\|T=F\|'))
-        Check 'Sender: 剪贴板仍保留 FileDrop 原始路径' ($d.hasFileDrop -eq $true -and ((@($d.filePaths) -join '|') -eq (@($folder, $topFile) -join '|'))) ("actual=" + (@($d.filePaths) -join '|'))
+        Check 'Sender: 兼容模式剪贴板仍保留 FileDrop 原始路径' ($d.hasFileDrop -eq $true -and ((@($d.filePaths) -join '|') -eq (@($folder, $topFile) -join '|'))) ("actual=" + (@($d.filePaths) -join '|'))
         Check 'Sender: 写入记录含 FileDrop' ((@($d.formats) -contains 'FileDrop'))
     }
 
@@ -289,11 +221,10 @@ try {
     if ($d -ne $null) {
         $t = Get-DumpText 's-bitmap'
         Check 'Sender: 图片信封 T=I' ($t.Contains('|T=I|'))
-        Check 'Sender: 本机剪贴板仍含 Bitmap（72x52）' ($d.hasImage -eq $true -and $d.imageWidth -eq 72 -and $d.imageHeight -eq 52) ("hasImage=$($d.hasImage) $($d.imageWidth)x$($d.imageHeight) formats=" + (@($d.formats) -join ','))
+        Check 'Sender: 兼容模式剪贴板仍含 Bitmap（72x52）' ($d.hasImage -eq $true -and $d.imageWidth -eq 72 -and $d.imageHeight -eq 52) ("hasImage=$($d.hasImage) $($d.imageWidth)x$($d.imageHeight) formats=" + (@($d.formats) -join ','))
     }
 
     # 2c. 模拟 Snipaste 关闭 Bitmap 输出：剪贴板只有 PNG（+ DIB/HTML/Snipaste 等附加格式名）
-    # 先停掉 App 以便无干扰地确认夹具确实是 PNG-only（App 运行时约 50ms 就会改写剪贴板）。
     Stop-App
     Invoke-Qa set-png-only $png 'DeviceIndependentBitmap' 'DIB' 'DIBV5' 'HTML Format' 'Snipaste' | Out-Null
     $pngOnlyBefore = Get-ClipboardDump 's-pngonly-before'
@@ -313,7 +244,7 @@ try {
     if ($d -ne $null) {
         $t = Get-DumpText 's-pngonly'
         Check 'Sender: PNG-only 信封 T=I 且保留透明图尺寸' ($t.Contains('|T=I|') -and $d.hasImage -eq $true -and $d.imageWidth -eq 72 -and $d.imageHeight -eq 52) ("hasImage=$($d.hasImage) $($d.imageWidth)x$($d.imageHeight)")
-        Check 'Sender: PNG-only 打包后本机剪贴板已升级为 Bitmap（Snipaste 默认可粘）' ($d.hasImage -eq $true -and (@($d.formats) -contains 'Bitmap'))
+        Check 'Sender: PNG-only 打包后剪贴板仍含 Bitmap（兼容模式保留原图）' ($d.hasImage -eq $true) ("hasImage=$($d.hasImage)")
     }
 
     Check 'Sender: 日志含已打包 图片' (Wait-LogContains '已打包 图片' 4)
@@ -322,16 +253,16 @@ try {
     Check 'Sender: 已停止发送端实例' ($script:appPid -eq $null)
 
     # ------------------------------------------------------------------
-    # 3. 接收端（真实剪贴板 + 真实全局热键 + 真实目标窗口）
+    # 3. 接收端（真实剪贴板 + 自动写回原生剪贴板，不注入按键）
     # ------------------------------------------------------------------
-    Write-Settings 'receiver' $true $false
+    Write-Settings 'receiver' $true $false $true $false
     $app = Start-App
     Start-Sleep -Seconds 3
     $app.Refresh()
     Check 'Receiver: 真实 App 启动后存活' (-not $app.HasExited)
-    Check 'Receiver: 日志含已注册全局热键（id=1）' (Wait-LogContains "已注册全局热键 $hotkey" 3)
+    Check 'Receiver: 日志含启动记录（mode=receiver）' (Wait-LogContains '剪贴桥已启动（模式=receiver' 3)
 
-    # 3a. 含可执行文件：默认不注入、不设置剪贴板
+    # 3a. 含可执行文件：默认不写回剪贴板
     Write-Host '--- 3a. 可执行文件拦截 ---'
     $exeFolder = Join-Path $fixtures '含可执行'
     New-Item -ItemType Directory -Force -Path $exeFolder | Out-Null
@@ -342,21 +273,16 @@ try {
     $envInfo = Read-Json (Join-Path $envDir 'envelope.json')
     $envText = [IO.File]::ReadAllText($envInfo.partFiles[0], $utf8)
     Invoke-Qa set-text-file $envInfo.partFiles[0] | Out-Null
-    Check 'Receiver: 含 exe 包真实落盘（日志含可执行文件）' (Wait-LogContains '含可执行文件' 6)
-    if (Start-Target 'block') {
-        Start-Sleep -Seconds 3
-        Check 'Receiver: 含可执行文件默认未注入 Ctrl+V（目标无粘贴事件）' (-not (Test-Path -LiteralPath $script:targetOut))
-        $b = Get-ClipboardDump 'block-after'
-        $bt = Get-DumpText 'block-after'
-        Check 'Receiver: 拦截后剪贴板仍为信封文本、不含 FileDrop' ($b.hasText -eq $true -and $bt -eq $envText -and $b.hasFileDrop -eq $false)
-        Stop-Target
-    }
-    else {
-        Check 'Receiver: 可执行文件用例目标窗口就绪' $false '目标窗口未在前台，跳过该场景的实际按键'
-        Stop-Target
-    }
+    Check 'Receiver: 含 exe 包真实落盘（日志含已接收 文件包且含可执行文件）' (Wait-LogContains '含可执行文件' 6)
+    Check 'Receiver: 日志记录未自动还原含可执行文件包' (Wait-LogContains '含可执行文件，未自动还原到剪贴板' 4)
+    Start-Sleep -Milliseconds 600
+    $b = Get-ClipboardDump 'block-after'
+    $bt = Get-DumpText 'block-after'
+    Check 'Receiver: 拦截后剪贴板仍为信封文本、不含 FileDrop' ($b.hasText -eq $true -and $bt -eq $envText -and $b.hasFileDrop -eq $false)
+    $exeStage = Join-Path $dataDir "Received\$($envInfo.id)"
+    Check 'Receiver: 含 exe 包仍落盘到接收目录' (Test-Path -LiteralPath $exeStage)
 
-    # 3b. 文本信封（单块）
+    # 3b. 文本信封（单块）→ 自动写回 UnicodeText
     Write-Host '--- 3b. 文本信封 ---'
     $envDir = Join-Path $work 'env-text'
     Invoke-Qa make-envelope text $envDir 0 $textFile | Out-Null
@@ -364,27 +290,13 @@ try {
     $envText = [IO.File]::ReadAllText($envInfo.partFiles[0], $utf8)
     Invoke-Qa set-text-file $envInfo.partFiles[0] | Out-Null
     Check 'Receiver: 真实剪贴板文本信封识别完成（日志已接收 文本）' (Wait-LogContains '已接收 文本' 6)
-    if (Start-Target 'text') {
-        $res = Wait-TargetResult 8
-        Check 'Receiver: 真实全局热键后目标收到 WM_PASTE' ($res -ne $null -and $res.pasteCount -ge 1)
-        if ($res -ne $null) {
-            Check 'Receiver: 注入时剪贴板含 UnicodeText' ((@($res.formats) -contains 'UnicodeText') -or (@($res.formats) -contains 'Text')) ("formats=" + (@($res.formats) -join ','))
-            Check 'Receiver: 目标粘出的文本内容一致（中文/emoji）' ((Get-TargetText) -eq $message)
-            Check 'Receiver: 注入成功后剪贴板恢复原信封文本（Restore=true）' ((Wait-LogContains '已恢复原剪贴板信封' 4))
-        }
+    Check 'Receiver: 文本接收后自动写回剪贴板（日志已自动还原到剪贴板 文本）' (Wait-LogContains '已自动还原到剪贴板（文本' 5)
+    $autoTextOk = Wait-For { $x = Get-ClipboardDump 'after-text'; $xt = Get-DumpText 'after-text'; ($x.hasText -eq $true) -and ($xt -eq $message) -and ($x.hasImage -eq $false) -and ($x.hasFileDrop -eq $false) } 5
+    $after = Get-ClipboardDump 'after-text'
+    $afterText = Get-DumpText 'after-text'
+    Check 'Receiver: 自动写回后剪贴板为原生 UnicodeText（中文/emoji 一致），非信封' $autoTextOk ("hasText=$($after.hasText) textEq=$($afterText -eq $message) hasImage=$($after.hasImage) hasFileDrop=$($after.hasFileDrop)")
 
-        Stop-Target
-        Start-Sleep -Milliseconds 1300
-        $after = Get-ClipboardDump 'after-text'
-        $afterText = Get-DumpText 'after-text'
-        Check 'Receiver: 恢复后剪贴板为原信封纯文本（无图片/文件）' ($after.hasText -eq $true -and $afterText -eq $envText -and $after.hasImage -eq $false -and $after.hasFileDrop -eq $false)
-    }
-    else {
-        Check 'Receiver: 文本用例目标窗口就绪' $false '目标窗口未在前台，跳过该场景的实际按键'
-        Stop-Target
-    }
-
-    # 3c. 图片信封（单块）
+    # 3c. 图片信封（单块）→ 自动写回 Bitmap + 图片文件
     Write-Host '--- 3c. 图片信封 ---'
     $envDir = Join-Path $work 'env-image'
     Invoke-Qa make-envelope image $envDir 0 $png '图片 来源.png' | Out-Null
@@ -394,27 +306,13 @@ try {
     Invoke-Qa set-text-file $envInfo.partFiles[0] | Out-Null
     Check 'Receiver: 真实剪贴板图片信封识别完成（日志已接收 图片）' (Wait-LogContains '已接收 图片' 6)
     Check 'Receiver: 图片落盘到 Received\<Id>\图片 来源.png' (Test-Path -LiteralPath $imgStage)
-    if (Start-Target 'image') {
-        $res = Wait-TargetResult 8
-        Check 'Receiver: 图片信封真实热键后目标收到 WM_PASTE' ($res -ne $null -and $res.pasteCount -ge 1)
-        if ($res -ne $null) {
-            Check 'Receiver: 注入时剪贴板提供 Bitmap（Snipaste/普通 Ctrl+V 可粘）' ((@($res.formats) -contains 'Bitmap') -or (@($res.formats) -contains 'System.Drawing.Bitmap')) ("formats=" + (@($res.formats) -join ','))
-            Check 'Receiver: 目标读到 72x52 图片' ($res.hasImage -eq $true -and $res.imageWidth -eq 72 -and $res.imageHeight -eq 52) ("hasImage=$($res.hasImage) $($res.imageWidth)x$($res.imageHeight)")
-            Check 'Receiver: 原生图片剪贴板不含信封文本' ($res.hasText -eq $false)
-        }
+    Check 'Receiver: 图片接收后自动写回剪贴板（日志已自动还原到剪贴板 图片）' (Wait-LogContains '已自动还原到剪贴板（图片' 5)
+    $autoImgOk = Wait-For { $x = Get-ClipboardDump 'after-image'; ($x.hasImage -eq $true) -and ($x.imageWidth -eq 72) -and ($x.imageHeight -eq 52) -and ($x.hasText -eq $false) } 5
+    $after = Get-ClipboardDump 'after-image'
+    Check 'Receiver: 自动写回后剪贴板含 Bitmap（72x52）且不含信封文本' $autoImgOk ("hasImage=$($after.hasImage) $($after.imageWidth)x$($after.imageHeight) hasText=$($after.hasText) formats=" + (@($after.formats) -join ','))
+    Check 'Receiver: 图片自动写回后可提供 FileDrop（资源管理器可直接 Ctrl+V 得到图片文件）' (@($after.filePaths).Count -ge 1) ("filePaths=" + (@($after.filePaths) -join '|'))
 
-        Stop-Target
-        Start-Sleep -Milliseconds 1300
-        $after = Get-ClipboardDump 'after-image'
-        $afterText = Get-DumpText 'after-image'
-        Check 'Receiver: 图片粘贴后恢复为信封文本' ($after.hasText -eq $true -and $afterText -eq $envText -and $after.hasImage -eq $false)
-    }
-    else {
-        Check 'Receiver: 图片用例目标窗口就绪' $false '目标窗口未在前台，跳过该场景的实际按键'
-        Stop-Target
-    }
-
-    # 3d. 多块文件信封（真实剪贴板逐块到达）
+    # 3d. 多块文件信封（真实剪贴板逐块到达）→ 自动写回 FileDrop
     Write-Host '--- 3d. 多块文件信封 ---'
     $envDir = Join-Path $work 'env-files'
     Invoke-Qa make-envelope files $envDir 30000 $folder $topFile | Out-Null
@@ -430,6 +328,7 @@ try {
     }
 
     Check 'Receiver: 多块文件信封完整后落盘（日志已接收 文件包「2 项」）' (Wait-LogContains '已接收 文件包「2 项」' 8)
+    Check 'Receiver: 多块文件收齐后自动写回剪贴板（日志已自动还原到剪贴板 文件包）' (Wait-LogContains '已自动还原到剪贴板（文件包' 5)
     $stage = Join-Path $dataDir "Received\$($envInfo.id)"
     $stageFolder = Join-Path $stage '素材 目录'
     $stageBin = Join-Path $stageFolder '子目录\数据 一.bin'
@@ -446,33 +345,41 @@ try {
         Check 'Receiver: 还原的 Unicode 文本内容一致' (([IO.File]::ReadAllText($stageText, $utf8)) -eq $message)
     }
 
-    if (Start-Target 'files') {
-        $res = Wait-TargetResult 8
-        Check 'Receiver: 文件信封真实热键后目标收到 WM_PASTE' ($res -ne $null -and $res.pasteCount -ge 1)
-        if ($res -ne $null) {
-            Check 'Receiver: 注入时剪贴板提供 FileDrop' ($res.hasFileDrop -eq $true -and (@($res.formats) -contains 'FileDrop')) ("formats=" + (@($res.formats) -join ','))
-            $expectedPaths = @((Join-Path $stage '素材 目录'), (Join-Path $stage '附加😀.dat'))
-            $norm = @($res.filePaths | ForEach-Object { [IO.Path]::GetFullPath($_) })
-            $normExpected = @($expectedPaths | ForEach-Object { [IO.Path]::GetFullPath($_) })
-            Check 'Receiver: FileDrop 路径为还原后的顶层文件/文件夹' ((($norm | Sort-Object) -join '|') -eq (($normExpected | Sort-Object) -join '|')) ("actual=" + ($norm -join '|'))
-        }
+    $expectedPaths = @((Join-Path $stage '素材 目录'), (Join-Path $stage '附加😀.dat'))
+    $normExpected = @($expectedPaths | ForEach-Object { [IO.Path]::GetFullPath($_) })
+    $fdOk = Wait-For {
+        $x = Get-ClipboardDump 'after-files'
+        if ($x.hasFileDrop -ne $true) { return $false }
+        $xt = Get-DumpText 'after-files'
+        $norm = @($x.filePaths | ForEach-Object { [IO.Path]::GetFullPath($_) })
+        return ((($norm | Sort-Object) -join '|') -eq (($normExpected | Sort-Object) -join '|')) -and ($xt -eq $null -or -not $xt.StartsWith('@@XCB1|'))
+    } 5
+    $after = Get-ClipboardDump 'after-files'
+    $afterText = Get-DumpText 'after-files'
+    $norm = @($after.filePaths | ForEach-Object { [IO.Path]::GetFullPath($_) })
+    Check 'Receiver: 自动写回后剪贴板含 FileDrop，路径为还原后的顶层文件/文件夹，且不是信封文本' $fdOk ("hasFileDrop=$($after.hasFileDrop) paths=" + ($norm -join '|') + " textStartsWithEnvelope=" + ($afterText -ne $null -and $afterText.StartsWith('@@XCB1|')))
 
-        Stop-Target
-        Start-Sleep -Milliseconds 1300
-        $after = Get-ClipboardDump 'after-files'
-        $afterText = Get-DumpText 'after-files'
-        Check 'Receiver: 文件粘贴后恢复为按下热键时的信封块文本' ($after.hasText -eq $true -and $afterText -eq $lastPartText -and $after.hasFileDrop -eq $false)
-    }
-    else {
-        Check 'Receiver: 文件用例目标窗口就绪' $false '目标窗口未在前台，跳过该场景的实际按键'
-        Stop-Target
-    }
+    # 3e. 关掉自动写回：文本只保存、不改剪贴板
+    Write-Host '--- 3e. 关闭自动写回 ---'
+    Stop-App
+    Write-Settings 'receiver' $false $false $true $false
+    $app = Start-App
+    Start-Sleep -Seconds 3
+    $app.Refresh()
+    $envDir = Join-Path $work 'env-text-noauto'
+    Invoke-Qa make-envelope text $envDir 0 $textFile | Out-Null
+    $envInfo = Read-Json (Join-Path $envDir 'envelope.json')
+    $envText = [IO.File]::ReadAllText($envInfo.partFiles[0], $utf8)
+    Invoke-Qa set-text-file $envInfo.partFiles[0] | Out-Null
+    Start-Sleep -Milliseconds 1800
+    $noAuto = Get-ClipboardDump 'noauto'
+    $noAutoText = Get-DumpText 'noauto'
+    Check 'Receiver: 关闭自动写回后剪贴板仍保留信封文本（未被改写）' ($noAuto.hasText -eq $true -and $noAutoText -eq $envText)
 
     Check 'Receiver: 全程无未处理异常日志' (-not (Read-Log).Contains('[ERROR]'))
     Stop-App
 }
 finally {
-    Stop-Target
     Stop-App
 
     if ($originalSnapshotted) {

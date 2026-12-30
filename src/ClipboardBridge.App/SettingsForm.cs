@@ -4,23 +4,23 @@ using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using ClipboardBridge.Core;
-using ClipboardBridge.Native;
 
 namespace ClipboardBridge.App
 {
     /// <summary>
     /// 设置对话框（现代浅色视觉，手写布局，无 Designer 文件）。只在托盘菜单/双击托盘图标时以 ShowDialog 打开。
-    /// 行为与旧版完全一致：编辑一份 AppSettings 深拷贝，点“保存设置”并通过热键校验后把结果交给
-    /// BridgeApplicationContext 应用（保存、热键注册、自启动同步都在那里完成）；取消/关闭不应用任何更改。
+    /// 编辑一份 AppSettings 深拷贝，点“保存设置”后把结果交给 BridgeApplicationContext 应用（保存、自启动同步
+    /// 都在那里完成）；取消/关闭不应用任何更改。卡片单列全宽堆叠，且只显示当前模式相关的卡片
+    /// （接收端只看接收端，发送端只看发送端与分块），说明文字有足够空间完整显示。
     /// </summary>
     internal sealed class SettingsForm : Form
     {
         private const int DesignWidth = 860;
 
-        private const string NoChunkHint = "默认不分块；单条信封适用于手动粘贴的文本通道。";
-        private const string ChunkOnHint = "已开启：按块写入剪贴板，块间隔可调。";
-        private const string ReceiverModeDescription = "普通复制粘贴不变，按热键还原并粘贴。";
-        private const string SenderModeDescription = "复制文件或图片自动打包成信封，本机粘贴仍为原生。";
+        private const string NoChunkHint = "已关闭：整份信封一次写入剪贴板；仅适合没有长度限制的通道。";
+        private const string ChunkOnHint = "已开启：信封超过分块阈值才按每块大小切块，依次写入一遍；通道自动同步时内网自动拼回，缺块可在托盘右键“重发上一个文件”。";
+        private const string ReceiverModeDescription = "普通复制粘贴不变，收到的内容自动写回剪贴板，直接 Ctrl+V。";
+        private const string SenderModeDescription = "复制文件或图片自动打包成信封，经跨网通道同步到内网电脑。";
 
         private readonly AppSettings _original;
         private AppSettings _result;
@@ -51,17 +51,18 @@ namespace ClipboardBridge.App
         private UiToggleSwitch _autoPackFilesCheck;
         private UiToggleSwitch _autoPackImagesCheck;
         private UiToggleSwitch _chunkingCheck;
-        private UiToggleSwitch _restoreCheck;
         private UiToggleSwitch _allowExecutableCheck;
+        private UiToggleSwitch _autoRestoreCheck;
+        private UiToggleSwitch _textOnlyCheck;
+        private UiToggleSwitch _restoreNativeCheck;
         private UiToggleSwitch _autoStartCheck;
         private UiSelect _imageEncodingCombo;
+        private UiSelect _retentionCombo;
         private UiNumberBox _jpegQuality;
         private UiNumberBox _maxDimension;
         private UiNumberBox _maxMegabytes;
+        private UiNumberBox _chunkThreshold;
         private UiNumberBox _chunkChars;
-        private UiNumberBox _chunkInterval;
-        private HotkeyTextBox _hotkeyBox;
-        private UiInputFrame _hotkeyFrame;
         private UiPathField _dataDirLabel;
         private UiCallout _chunkHint;
         private UiButton _openDirButton;
@@ -79,6 +80,55 @@ namespace ClipboardBridge.App
 
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
+
+        private const int WM_SETREDRAW = 0x000B;
+
+        /// <summary>
+        /// 批量改布局时挂起重绘：期间多次显隐卡片、改表格尺寸、改窗口大小都不会中途把半成品画出来，
+        /// 结束后统一失效并重绘一次。仅当窗体已显示且句柄存在时生效。
+        /// </summary>
+        private int _redrawSuspendDepth;
+
+        private void RunWithRedrawSuspended(Action action)
+        {
+            if (action == null)
+            {
+                return;
+            }
+
+            bool canSuspend = IsHandleCreated && Visible;
+            bool outermost = canSuspend && _redrawSuspendDepth == 0;
+            if (outermost)
+            {
+                SendMessage(Handle, WM_SETREDRAW, IntPtr.Zero, IntPtr.Zero);
+            }
+
+            if (canSuspend)
+            {
+                _redrawSuspendDepth++;
+            }
+
+            try
+            {
+                action();
+            }
+            finally
+            {
+                if (canSuspend)
+                {
+                    _redrawSuspendDepth--;
+                    if (outermost)
+                    {
+                        SendMessage(Handle, WM_SETREDRAW, new IntPtr(1), IntPtr.Zero);
+                        Invalidate(true);
+                        Update();
+                    }
+                }
+            }
+        }
 
         [ComImport]
         [Guid("56FDF344-FD6D-11d0-958A-006097C9A090")]
@@ -118,6 +168,7 @@ namespace ClipboardBridge.App
                 _loading = false;
             }
 
+            UpdateModeCards();
             UpdateDependentStates();
         }
 
@@ -137,6 +188,7 @@ namespace ClipboardBridge.App
             {
                 CreateParams cp = base.CreateParams;
                 cp.ClassStyle |= 0x20000; // CS_DROPSHADOW：无边框窗口也带系统投影（Win10 可用）
+                cp.ExStyle |= 0x02000000; // WS_EX_COMPOSITED：整个窗口连同所有子控件先离屏合成再一次性呈现，消除布局/显隐/改尺寸时逐个子控件重绘造成的闪烁
                 return cp;
             }
         }
@@ -398,12 +450,13 @@ namespace ClipboardBridge.App
             Bitmap receiverIcon = AppIcons.LoadBitmap(AppIcons.Receiver, 32);
             Bitmap senderIcon = AppIcons.LoadBitmap(AppIcons.Sender, 32);
             _modeSelector.SetItems(new[] { "接收端（内网）", "发送端（外网）" }, new[] { receiverIcon, senderIcon });
-            _modeSelector.SelectedIndexChanged += (s, e) => UpdateModeDescription();
+            _modeSelector.SelectedIndexChanged += (s, e) => UpdateModeCards();
             hero.Controls.Add(_modeSelector, 2, 0);
 
             return hero;
         }
 
+        /// <summary>卡片单列全宽堆叠：接收端 / 发送端 / 高级 / 通用；按当前模式只显示相关的卡片（见 UpdateModeCards）。</summary>
         private TableLayoutPanel BuildCards()
         {
             _cardsGrid = new TableLayoutPanel
@@ -411,66 +464,31 @@ namespace ClipboardBridge.App
                 Dock = DockStyle.Fill,
                 AutoSize = true,
                 AutoSizeMode = System.Windows.Forms.AutoSizeMode.GrowAndShrink,
-                ColumnCount = 2,
-                RowCount = 1,
+                ColumnCount = 1,
+                RowCount = 4,
                 BackColor = UiTheme.PageBackground,
                 Margin = new Padding(0),
                 Padding = new Padding(0),
                 TabIndex = 1
             };
-            _cardsGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 48F));
-            _cardsGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 52F));
-
-            var left = new TableLayoutPanel
+            _cardsGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            for (int i = 0; i < 4; i++)
             {
-                Dock = DockStyle.Top,
-                AutoSize = true,
-                AutoSizeMode = System.Windows.Forms.AutoSizeMode.GrowAndShrink,
-                ColumnCount = 1,
-                RowCount = 2,
-                BackColor = UiTheme.PageBackground,
-                Margin = new Padding(0, 0, 8, 0),
-                Padding = new Padding(0),
-                TabIndex = 0
-            };
-            left.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            left.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            _senderCard = BuildSenderCard(out _senderContent);
+                _cardsGrid.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            }
+
             _receiverCard = BuildReceiverCard(out _receiverContent);
-            _senderCard.Dock = DockStyle.Fill;
-            _senderCard.TabIndex = 0;
-            _receiverCard.Dock = DockStyle.Fill;
-            _receiverCard.TabIndex = 1;
-            left.Controls.Add(_senderCard, 0, 0);
-            left.Controls.Add(_receiverCard, 0, 1);
-
-            var right = new TableLayoutPanel
-            {
-                Dock = DockStyle.Top,
-                AutoSize = true,
-                AutoSizeMode = System.Windows.Forms.AutoSizeMode.GrowAndShrink,
-                ColumnCount = 1,
-                RowCount = 2,
-                BackColor = UiTheme.PageBackground,
-                Margin = new Padding(8, 0, 0, 0),
-                Padding = new Padding(0),
-                TabIndex = 1
-            };
-            right.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            right.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            _senderCard = BuildSenderCard(out _senderContent);
             _advancedCard = BuildAdvancedCard(out _advancedContent);
             _generalCard = BuildGeneralCard(out _generalContent);
-            _advancedCard.Dock = DockStyle.Fill;
-            _advancedCard.TabIndex = 0;
-            _generalCard.Dock = DockStyle.Fill;
-            _generalCard.TabIndex = 1;
-            right.Controls.Add(_advancedCard, 0, 0);
-            right.Controls.Add(_generalCard, 0, 1);
-
-            _cardsGrid.Controls.Add(left, 0, 0);
-            _cardsGrid.Controls.Add(right, 1, 0);
+            UiCard[] cards = { _receiverCard, _senderCard, _advancedCard, _generalCard };
+            for (int i = 0; i < cards.Length; i++)
+            {
+                cards[i].Dock = DockStyle.Fill;
+                cards[i].Margin = new Padding(0, 0, 0, 8);
+                cards[i].TabIndex = i;
+                _cardsGrid.Controls.Add(cards[i], 0, i);
+            }
 
             // 联动：分块开关控制两个分块数值框；图片格式为 PNG 时禁用 JPEG 质量。
             _chunkingCheck.CheckedChanged += (s, e) => UpdateDependentStates();
@@ -551,31 +569,16 @@ namespace ClipboardBridge.App
             UiCard card = CreateCard(out content);
             int row = 0;
 
-            AddFullRow(content, new UiCardHeader("接收端", "按热键还原并粘贴", UiTheme.ReceiverSoft, UiTheme.ReceiverBlue, UiGlyph.ArrowDown)
+            AddFullRow(content, new UiCardHeader("接收端", "收到即写回剪贴板，直接 Ctrl+V", UiTheme.ReceiverSoft, UiTheme.ReceiverBlue, UiGlyph.ArrowDown)
             {
                 Dock = DockStyle.Fill,
                 Margin = new Padding(0, 0, 0, 6)
             }, ref row);
 
-            _hotkeyBox = new HotkeyTextBox
-            {
-                Name = "receiverHotkey",
-                AccessibleName = "接收端全局热键",
-                TabStop = true
-            };
-            _hotkeyFrame = new UiInputFrame(_hotkeyBox, UiGlyph.Keyboard)
-            {
-                Width = 176,
-                Height = 36,
-                TabIndex = 0,
-                Name = "hotkeyFrame"
-            };
-            AddFieldRow(content, ref row, "全局热键", "普通复制粘贴保持不变", _hotkeyFrame);
+            _autoRestoreCheck = CreateToggle("autoRestoreOnReceive", "收到后自动写回剪贴板", 0);
+            AddToggleRow(content, ref row, "收到后自动写回剪贴板", "分块全部到齐后立即还原为文件 / 图片 / 文本，直接 Ctrl+V 粘贴即可；关闭则保存在接收目录", _autoRestoreCheck);
 
-            _restoreCheck = CreateToggle("restoreClipboard", "还原粘贴后恢复原剪贴板内容", 1);
-            AddToggleRow(content, ref row, "还原粘贴后恢复原剪贴板", "粘贴后恢复信封文本", _restoreCheck);
-
-            _allowExecutableCheck = CreateToggle("allowExecutablePaste", "允许自动粘贴可执行文件", 2);
+            _allowExecutableCheck = CreateToggle("allowExecutablePaste", "允许自动写回含可执行文件的文件包", 1);
             var notRecommended = new UiBadge
             {
                 BackColor = Color.White,
@@ -583,7 +586,7 @@ namespace ClipboardBridge.App
                 BadgeForeColor = UiTheme.WarningAmber
             };
             notRecommended.SetText("不推荐");
-            AddToggleRow(content, ref row, "允许自动粘贴可执行文件", "仅可信来源开启", _allowExecutableCheck, notRecommended);
+            AddToggleRow(content, ref row, "允许自动写回含可执行文件的文件包", "默认只保存到接收目录、不写回剪贴板，防止误粘贴运行；仅可信来源开启", _allowExecutableCheck, notRecommended);
 
             content.RowCount = row;
             return card;
@@ -594,20 +597,28 @@ namespace ClipboardBridge.App
             UiCard card = CreateCard(out content);
             int row = 0;
 
-            AddFullRow(content, new UiCardHeader("高级", "分块发送与节流", UiTheme.VioletSoft, UiTheme.Violet, UiGlyph.Sliders)
+            AddFullRow(content, new UiCardHeader("分块发送", "大文件自动切块，依次写入剪贴板", UiTheme.VioletSoft, UiTheme.Violet, UiGlyph.Sliders)
             {
                 Dock = DockStyle.Fill,
                 Margin = new Padding(0, 0, 0, 6)
             }, ref row);
 
             _chunkingCheck = CreateToggle("chunkingEnabled", "分块发送", 0);
-            AddToggleRow(content, ref row, "分块发送", "仅当跨网通道自动同步剪贴板时启用", _chunkingCheck);
+            AddToggleRow(content, ref row, "自动分块发送", "跨网通道会自动同步剪贴板时开启（推荐）；分块期间请勿再复制其他内容，否则发送会中断", _chunkingCheck);
 
-            _chunkChars = CreateNumber("chunkPayloadChars", 10000, 5000000, 10000, 132, 1, "每块字符数");
-            AddFieldRow(content, ref row, "每块字符数", "10000 – 5000000", _chunkChars);
+            _chunkThreshold = CreateNumber("chunkThresholdMegabytes", 1, 100, 1, 132, 1, "分块阈值 MB");
+            AddFieldRow(content, ref row, "分块阈值（MB）", "信封超过这个大小才开始分块，否则整份一次写完；打包后信封体积约为原文件的 1.37 倍", _chunkThreshold);
 
-            _chunkInterval = CreateNumber("chunkIntervalMs", 200, 5000, 100, 124, 2, "块间隔（毫秒）");
-            AddFieldRow(content, ref row, "块间隔（毫秒）", "200 – 5000", _chunkInterval);
+            _chunkChars = CreateNumber("chunkPayloadChars", 1, AppSettings.MaxChunkPayloadChars / AppSettings.CharsPerMegabyte, 1, 132, 2, "每块大小 MB");
+            AddFieldRow(content, ref row, "每块大小（MB）", "每块依次写入剪贴板，直到发完；通道较慢时可适当减小", _chunkChars);
+
+            AddDividerRow(content, ref row);
+
+            _textOnlyCheck = CreateToggle("textOnlyClipboardWrite", "只写纯文本信封", 3);
+            AddToggleRow(content, ref row, "只写纯文本信封", "兼容只转发文本的跨网通道；关闭则信封附带原文件/图片", _textOnlyCheck);
+
+            _restoreNativeCheck = CreateToggle("restoreNativeAfterSend", "发送后还原本地剪贴板内容", 4);
+            AddToggleRow(content, ref row, "发送后还原本地剪贴板内容", "信封写完约 1.5 秒后把原截图 / 文件写回，本机 Ctrl+V 仍是原生内容；靠手动粘贴文本框的通道请关闭", _restoreNativeCheck);
 
             EnsureRow(content, row);
             _chunkHint = new UiCallout
@@ -631,7 +642,7 @@ namespace ClipboardBridge.App
             UiCard card = CreateCard(out content);
             int row = 0;
 
-            AddFullRow(content, new UiCardHeader("通用", "启动与本地目录", UiTheme.EmeraldSoft, UiTheme.Emerald, UiGlyph.Folder)
+            AddFullRow(content, new UiCardHeader("通用", "启动、本地目录与清理", UiTheme.EmeraldSoft, UiTheme.Emerald, UiGlyph.Folder)
             {
                 Dock = DockStyle.Fill,
                 Margin = new Padding(0, 0, 0, 6)
@@ -641,6 +652,19 @@ namespace ClipboardBridge.App
             AddToggleRow(content, ref row, "开机自动启动", "登录 Windows 后在托盘自动运行", _autoStartCheck);
 
             AddDividerRow(content, ref row);
+
+            _retentionCombo = new UiSelect
+            {
+                Width = 176,
+                TabIndex = 3,
+                Name = "receiveRetentionDays",
+                AccessibleName = "接收文件保留期"
+            };
+            _retentionCombo.Items.Add("3 天");
+            _retentionCombo.Items.Add("1 周");
+            _retentionCombo.Items.Add("1 个月");
+            _retentionCombo.SelectedIndex = 0;
+            AddFieldRow(content, ref row, "接收文件保留", "超过保留期的接收目录在启动与每次接收后自动清理", _retentionCombo);
 
             Control dirLabel = CreateLabelStack("接收目录", "收到的文件保存在这里", null);
             dirLabel.Dock = DockStyle.Fill;
@@ -845,7 +869,7 @@ namespace ClipboardBridge.App
                     Margin = new Padding(0, 1, 0, 0),
                     Padding = new Padding(0)
                 };
-                captionRow.Controls.Add(new Label
+                var captionLabel = new Label
                 {
                     Text = caption,
                     Font = UiTheme.Caption,
@@ -854,7 +878,8 @@ namespace ClipboardBridge.App
                     AutoSize = true,
                     Margin = new Padding(0),
                     UseMnemonic = false
-                });
+                };
+                captionRow.Controls.Add(captionLabel);
                 if (tag != null)
                 {
                     tag.Margin = new Padding(6, 0, 0, 0);
@@ -862,6 +887,23 @@ namespace ClipboardBridge.App
                 }
 
                 stack.Controls.Add(captionRow, 0, 1);
+
+                // 说明文字不得超出标签列：列宽确定后把它限制在该宽度内自动换行（而不是被右侧控件裁掉）。
+                EventHandler fitCaption = (s, e) =>
+                {
+                    int available = stack.ClientSize.Width - (tag != null ? tag.Width + 6 : 0);
+                    if (available < 160)
+                    {
+                        available = 160;
+                    }
+
+                    Size limit = new Size(available, 0);
+                    if (captionLabel.MaximumSize != limit)
+                    {
+                        captionLabel.MaximumSize = limit;
+                    }
+                };
+                stack.SizeChanged += fitCaption;
             }
             else if (tag != null)
             {
@@ -1033,22 +1075,17 @@ namespace ClipboardBridge.App
             _maxMegabytes.Value = settings.MaxAutoPackMegabytes;
 
             _chunkingCheck.Checked = settings.ChunkingEnabled;
-            _chunkChars.Value = settings.ChunkPayloadChars;
-            _chunkInterval.Value = settings.ChunkIntervalMs;
+            // 按 MB 显示：四舍五入到最近的整数 MB（最小 1），旧设置里的零头在保存时归一。
+            _chunkChars.Value = Math.Max(1, (int)Math.Round(settings.ChunkPayloadChars / (double)AppSettings.CharsPerMegabyte));
+            _chunkThreshold.Value = settings.ChunkThresholdMegabytes;
+            _textOnlyCheck.Checked = settings.TextOnlyClipboardWrite;
+            _restoreNativeCheck.Checked = settings.RestoreNativeAfterSend;
 
-            HotkeyGesture gesture;
-            if (HotkeyGesture.TryParse(settings.ReceiverHotkey, out gesture) && HotkeyRules.HasRequiredModifier(gesture))
-            {
-                _hotkeyBox.SetGesture(gesture);
-            }
-            else
-            {
-                _hotkeyBox.SetTextFallback(settings.ReceiverHotkey ?? string.Empty);
-            }
-
-            _restoreCheck.Checked = settings.RestoreClipboardAfterPaste;
             _allowExecutableCheck.Checked = settings.AllowExecutablePaste;
+            _autoRestoreCheck.Checked = settings.AutoRestoreOnReceive;
             _autoStartCheck.Checked = settings.AutoStart;
+            int retentionIndex = Array.IndexOf(AppSettings.RetentionChoices, settings.ReceiveRetentionDays);
+            _retentionCombo.SelectedIndex = retentionIndex >= 0 ? retentionIndex : 0;
 
             _dataDirLabel.Text = BridgePaths.ReceivedDirectory;
             if (_toolTip != null)
@@ -1060,8 +1097,9 @@ namespace ClipboardBridge.App
         private void UpdateDependentStates()
         {
             bool chunking = _chunkingCheck.Checked;
+            _chunkThreshold.Enabled = chunking;
             _chunkChars.Enabled = chunking;
-            _chunkInterval.Enabled = chunking;
+            _restoreNativeCheck.Enabled = _textOnlyCheck.Checked;
 
             // PNG 无损编码与 JPEG 质量无关；自动/JPEG 时可调。
             _jpegQuality.Enabled = _imageEncodingCombo.SelectedIndex != 1;
@@ -1079,20 +1117,64 @@ namespace ClipboardBridge.App
             // 若提示文字在（高 DPI）情况下换行导致高度变化，则重算卡片高度，必要时由主体滚动条承接。
             if (!_loading && IsHandleCreated && Visible)
             {
-                UpdateCalloutWidths();
-                UpdateCardHeights();
-                _body.PerformLayout();
+                RunWithRedrawSuspended(() =>
+                {
+                    UpdateCalloutWidths();
+                    UpdateCardHeights();
+                    _body.PerformLayout();
+                });
             }
         }
 
-        private void UpdateModeDescription()
+        /// <summary>切换模式：更新副标题，并只显示当前模式相关的卡片（接收端：接收端 + 通用；发送端：发送端 + 分块 + 通用）。</summary>
+        private void UpdateModeCards()
         {
-            if (_heroSubtitle == null)
+            if (_heroSubtitle == null || _modeSelector == null)
             {
                 return;
             }
 
-            _heroSubtitle.Text = _modeSelector.SelectedIndex == 1 ? SenderModeDescription : ReceiverModeDescription;
+            bool sender = _modeSelector.SelectedIndex == 1;
+            _heroSubtitle.Text = sender ? SenderModeDescription : ReceiverModeDescription;
+
+            if (!_loading && IsHandleCreated && Visible)
+            {
+                // 卡片数量变化后重新测量：窗口高度随之收缩/展开，内容仍超出时由主体滚动条承接。
+                // 整段操作合并到一次重绘里，避免中途各个“半成品”布局被画到屏幕上。
+                // 注意：这里不能用 SuspendLayout——ApplyWindowSize 内部依赖 PerformLayout 的即时测量结果，
+                // 只挂起重绘（WM_SETREDRAW）即可，布局仍按原顺序同步完成。
+                RunWithRedrawSuspended(() =>
+                {
+                    ShowCard(_receiverCard, !sender);
+                    ShowCard(_senderCard, sender);
+                    ShowCard(_advancedCard, sender);
+                    UpdateCalloutWidths();
+                    UpdateCardHeights();
+                    _body.PerformLayout();
+                    ApplyWindowSize(false);
+                    _bodyScroll.AutoScrollPosition = Point.Empty;
+                });
+            }
+            else
+            {
+                ShowCard(_receiverCard, !sender);
+                ShowCard(_senderCard, sender);
+                ShowCard(_advancedCard, sender);
+            }
+        }
+
+        private void ShowCard(UiCard card, bool visible)
+        {
+            if (card == null)
+            {
+                return;
+            }
+
+            // 注意：Control.Visible 的 getter 会受父链影响（窗体尚未显示时读到的恒为 false），
+            // 不能拿它做“状态是否已一致”的短路判断，否则隐藏操作会被跳过。直接赋值即可。
+            card.Visible = visible;
+            // TableLayoutPanel 对不可见控件仍会计入 Margin，隐藏时清零，保证该行完全收起。
+            card.Margin = visible ? new Padding(0, 0, 0, 8) : new Padding(0);
         }
 
         private AppSettings CollectSettings()
@@ -1107,12 +1189,17 @@ namespace ClipboardBridge.App
             settings.MaxImageDimension = _maxDimension.Value;
             settings.MaxAutoPackMegabytes = _maxMegabytes.Value;
             settings.ChunkingEnabled = _chunkingCheck.Checked;
-            settings.ChunkPayloadChars = _chunkChars.Value;
-            settings.ChunkIntervalMs = _chunkInterval.Value;
-            settings.ReceiverHotkey = (_hotkeyBox.Text ?? string.Empty).Trim();
-            settings.RestoreClipboardAfterPaste = _restoreCheck.Checked;
+            settings.ChunkThresholdMegabytes = _chunkThreshold.Value;
+            settings.ChunkPayloadChars = _chunkChars.Value * AppSettings.CharsPerMegabyte;
+            settings.TextOnlyClipboardWrite = _textOnlyCheck.Checked;
+            settings.RestoreNativeAfterSend = _restoreNativeCheck.Checked;
             settings.AllowExecutablePaste = _allowExecutableCheck.Checked;
+            settings.AutoRestoreOnReceive = _autoRestoreCheck.Checked;
             settings.AutoStart = _autoStartCheck.Checked;
+            int retentionIndex = _retentionCombo.SelectedIndex;
+            settings.ReceiveRetentionDays = retentionIndex >= 0 && retentionIndex < AppSettings.RetentionChoices.Length
+                ? AppSettings.RetentionChoices[retentionIndex]
+                : AppSettings.DefaultRetentionDays;
 
             return SettingsStore.Normalize(settings);
         }
@@ -1125,20 +1212,6 @@ namespace ClipboardBridge.App
         {
             if (_loading)
             {
-                return;
-            }
-
-            string hotkeyText = (_hotkeyBox.Text ?? string.Empty).Trim();
-            HotkeyGesture gesture;
-            if (!HotkeyGesture.TryParse(hotkeyText, out gesture) || !HotkeyRules.HasRequiredModifier(gesture))
-            {
-                MessageBox.Show(
-                    this,
-                    "热键无效：请设置包含 Ctrl、Alt 或 Win 的组合键（例如 Ctrl+Alt+V）。\n点击热键框后直接按下组合键即可。",
-                    "剪贴桥",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Warning);
-                _hotkeyBox.Focus();
                 return;
             }
 
@@ -1160,6 +1233,7 @@ namespace ClipboardBridge.App
                 _loading = previousLoading;
             }
 
+            UpdateModeCards();
             UpdateDependentStates();
         }
 

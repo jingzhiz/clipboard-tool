@@ -1,14 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.Specialized;
-using System.Diagnostics;
 using System.Drawing;
 using System.IO;
-using System.Linq;
 using System.Text;
 using System.Windows.Forms;
 using ClipboardBridge.Core;
-using ClipboardBridge.Native;
 
 namespace ClipboardBridge.App
 {
@@ -31,102 +28,99 @@ namespace ClipboardBridge.App
     }
 
     /// <summary>
-    /// 接收端：只关心剪贴板文本是否为信封。累积分块 → 完成时落盘/缓存 → 热键或托盘菜单触发时
-    /// 把最近完成的传输以原生剪贴板格式放回剪贴板，等修饰键释放且前台窗口未变后模拟 Ctrl+V，
-    /// 并在约 800ms 后（剪贴板未被别的程序改动的前提下）恢复原来的信封文本。
+    /// 分块接收进度快照：接收期间常驻进度小窗据此刷新；<see cref="Stalled"/> 为 true 表示超过停滞阈值没有新块，
+    /// 小窗改为警告样式并列出缺的块。
+    /// </summary>
+    internal sealed class ReceiveProgressInfo
+    {
+        public string Id { get; set; }
+        public string Name { get; set; }
+        public int ReceivedParts { get; set; }
+        public int TotalParts { get; set; }
+        public bool Stalled { get; set; }
+        public string MissingText { get; set; }
+
+        public int MissingParts
+        {
+            get { return Math.Max(0, TotalParts - ReceivedParts); }
+        }
+
+        public string DisplayName
+        {
+            get { return string.IsNullOrEmpty(Name) ? "信封 " + Id : "「" + Name + "」"; }
+        }
+    }
+
+    /// <summary>接收进度回调：参数为 null 表示当前没有进行中的接收，小窗应隐藏。</summary>
+    internal delegate void ReceiveProgressCallback(ReceiveProgressInfo info);
+
+    /// <summary>
+    /// 接收端：只关心剪贴板文本是否为信封。累积分块 → 完成时落盘/缓存 → 把内容以原生剪贴板格式写回剪贴板，
+    /// 用户直接 Ctrl+V 粘贴；发送端重发期间信封文本会反复覆盖剪贴板，通道安静后再还原一次。
+    /// 分块接收过程中通过进度回调驱动常驻进度小窗（不是一闪而过的气泡）。
     /// 所有方法只在 UI 线程调用。
     /// </summary>
     internal sealed class ReceiverEngine : IDisposable
     {
         private const int MaxRecentTransfers = 10;
         private const int MaxCompletedIds = 64;
-        private const int DefaultInjectPollIntervalMs = 25;
-        private const int DefaultInjectTimeoutMs = 1500;
-        private const int DefaultRestoreDelayMs = 800;
+
+        /// <summary>不完整信封多久没有新块就提示“接收不完整”（发送端已停或通道丢了块）。</summary>
+        private const int DefaultStallWarnMs = 15000;
+
+        /// <summary>停滞检查周期。</summary>
+        private const int ProgressTimerIntervalMs = 3000;
+
+        /// <summary>不完整信封多久没有新块就把进度小窗收起（会话仍保留，新块到达时再次显示）。</summary>
+        private const int StaleProgressHideMs = 300000;
+
+        /// <summary>重复块停止到达多久后把原生内容重新写回剪贴板（发送端轮播重发期间信封文本会反复覆盖剪贴板）。</summary>
+        private const int AutoRestoreQuietMs = 2000;
 
         private static readonly UTF8Encoding LenientUtf8 = new UTF8Encoding(false, false);
 
         private readonly ClipboardAccess _clip;
         private readonly IClipboardPlatform _platform;
-        private readonly IInputPlatform _input;
         private readonly Func<AppSettings> _settingsProvider;
         private readonly BalloonCallback _balloon;
-        private readonly Func<string> _hotkeyTextProvider;
         private readonly Action _onTransferCompleted;
-        private readonly int _injectPollIntervalMs;
-        private readonly int _injectTimeoutMs;
-        private readonly int _restoreDelayMs;
+        private readonly ReceiveProgressCallback _progress;
+        private readonly int _stallWarnMs;
 
         private readonly EnvelopeAssembler _assembler = new EnvelopeAssembler();
         private readonly List<CompletedTransfer> _recent = new List<CompletedTransfer>();
         private readonly List<string> _completedOrder = new List<string>();
         private readonly HashSet<string> _completedSet = new HashSet<string>(StringComparer.Ordinal);
 
-        private readonly Timer _injectTimer = new Timer { Interval = DefaultInjectPollIntervalMs };
-        private readonly Timer _restoreTimer = new Timer { Interval = DefaultRestoreDelayMs };
-        private readonly Stopwatch _injectWatch = new Stopwatch();
+        private readonly Timer _progressTimer = new Timer { Interval = ProgressTimerIntervalMs };
+        private readonly Timer _autoRestoreTimer = new Timer { Interval = AutoRestoreQuietMs };
 
-        // 等待自动粘贴期间的上下文。
-        private IntPtr _targetWindow;
-        private uint _nativeWriteSequence;
-        private string _restoreEnvelopeText;
-        private bool _waitingToInject;
+        // 已提示过“接收不完整”的信封（每个信封只提示一次，直到收到新块）。
+        private readonly HashSet<string> _stallWarned = new HashSet<string>(StringComparer.Ordinal);
 
         private DateTime _lastCleanupUtc = DateTime.MinValue;
         private bool _disposed;
 
         /// <summary>
-        /// 生产默认构造：输入平台为 NativeInputPlatform（包装 InputSimulator），计时参数为默认值
-        /// （轮询 25ms / 等待修饰键释放超时 1500ms / 注入后恢复延迟 800ms）。
+        /// 构造：balloon 为 null 时气泡丢弃；progress 为 null 时没有进度小窗；stallWarnMs 可在测试中调短，生产用默认值。
         /// </summary>
         public ReceiverEngine(
             ClipboardAccess clipboard,
             Func<AppSettings> settingsProvider,
             BalloonCallback balloon = null,
-            Func<string> hotkeyTextProvider = null,
-            Action onTransferCompleted = null)
-            : this(
-                clipboard,
-                new NativeInputPlatform(),
-                settingsProvider,
-                balloon,
-                hotkeyTextProvider,
-                onTransferCompleted,
-                DefaultInjectPollIntervalMs,
-                DefaultInjectTimeoutMs,
-                DefaultRestoreDelayMs)
-        {
-        }
-
-        /// <summary>
-        /// 可注入构造（QA 测试用）：input 为 null 时回退 NativeInputPlatform；balloon 为 null 时气泡丢弃；
-        /// hotkeyTextProvider 为 null 时使用默认热键文本；三个计时参数可在测试中调短，生产请用默认值。
-        /// </summary>
-        public ReceiverEngine(
-            ClipboardAccess clipboard,
-            IInputPlatform input,
-            Func<AppSettings> settingsProvider,
-            BalloonCallback balloon = null,
-            Func<string> hotkeyTextProvider = null,
             Action onTransferCompleted = null,
-            int injectPollIntervalMs = DefaultInjectPollIntervalMs,
-            int injectTimeoutMs = DefaultInjectTimeoutMs,
-            int restoreDelayMs = DefaultRestoreDelayMs)
+            ReceiveProgressCallback progress = null,
+            int stallWarnMs = DefaultStallWarnMs)
         {
             _clip = clipboard ?? throw new ArgumentNullException("clipboard");
             _platform = _clip.Platform;
-            _input = input ?? new NativeInputPlatform();
             _settingsProvider = settingsProvider ?? throw new ArgumentNullException("settingsProvider");
             _balloon = balloon ?? NoopBalloon;
-            _hotkeyTextProvider = hotkeyTextProvider ?? (() => HotkeyRules.DefaultText);
             _onTransferCompleted = onTransferCompleted;
-            _injectPollIntervalMs = Clamp(injectPollIntervalMs, 1, 1000);
-            _injectTimeoutMs = Clamp(injectTimeoutMs, 1, 600000);
-            _restoreDelayMs = Clamp(restoreDelayMs, 0, 600000);
-            _injectTimer.Interval = _injectPollIntervalMs;
-            _restoreTimer.Interval = _restoreDelayMs;
-            _injectTimer.Tick += OnInjectTimerTick;
-            _restoreTimer.Tick += OnRestoreTimerTick;
+            _progress = progress;
+            _stallWarnMs = Clamp(stallWarnMs, ProgressTimerIntervalMs, 3600000);
+            _progressTimer.Tick += OnProgressTimerTick;
+            _autoRestoreTimer.Tick += OnAutoRestoreTimerTick;
         }
 
         private static void NoopBalloon(string text, ToolTipIcon icon, int timeoutMs)
@@ -151,6 +145,16 @@ namespace ClipboardBridge.App
             get { return _recent.ToArray(); }
         }
 
+        /// <summary>当前是否有进行中的分块接收（已有块但尚未拼完）。</summary>
+        public bool HasInProgress
+        {
+            get
+            {
+                IList<AssemblyProgress> sessions = _assembler.GetInProgressSessions();
+                return sessions != null && sessions.Count > 0;
+            }
+        }
+
         // ------------------------------------------------------------------
         // 信封接收
         // ------------------------------------------------------------------
@@ -169,7 +173,7 @@ namespace ClipboardBridge.App
             {
                 string reason = string.IsNullOrEmpty(error) ? "未知错误" : error;
                 Log.Warn("信封解析失败：" + reason);
-                _balloon("信封损坏或通道截断：" + reason, ToolTipIcon.Warning, 5000);
+                _balloon("信封损坏或通道截断：" + reason + ReceivedSizeSuffix(text), ToolTipIcon.Warning, 5000);
                 return;
             }
 
@@ -182,6 +186,7 @@ namespace ClipboardBridge.App
             if (_completedSet.Contains(part.Id))
             {
                 Log.Info("忽略已处理过的信封 " + part.Id + " 第 " + part.Index + "/" + part.Total + " 块");
+                ScheduleAutoRestore();
                 return;
             }
 
@@ -193,7 +198,7 @@ namespace ClipboardBridge.App
             catch (EnvelopeFormatException ex)
             {
                 Log.Warn("信封校验失败：" + ex.Message);
-                _balloon("信封损坏或通道截断：" + ex.Message, ToolTipIcon.Warning, 5000);
+                _balloon("信封损坏或通道截断：" + ex.Message + ReceivedSizeSuffix(text), ToolTipIcon.Warning, 5000);
                 return;
             }
             catch (Exception ex)
@@ -211,6 +216,11 @@ namespace ClipboardBridge.App
             if (!result.Complete)
             {
                 Log.Info("信封 " + part.Id + " 已收 " + result.ReceivedParts + "/" + result.TotalParts + " 块" + (result.DuplicatePart ? "（重复块已忽略）" : string.Empty));
+                if (!result.DuplicatePart)
+                {
+                    ReportReceiveProgress(result.Id);
+                }
+
                 return;
             }
 
@@ -276,7 +286,13 @@ namespace ClipboardBridge.App
                             return;
                         }
 
-                        topLevel = extracted.ToArray();
+                        var topLevelList = new List<string>(extracted.Count);
+                        foreach (string path in extracted)
+                        {
+                            topLevelList.Add(path);
+                        }
+
+                        topLevel = topLevelList.ToArray();
                         containsExecutable = ArchiveHelper.ContainsExecutableEntries(package.Payload);
                         displayName = string.IsNullOrWhiteSpace(package.Name) ? "文件包" : package.Name;
                         sizeBytes = 0;
@@ -359,6 +375,16 @@ namespace ClipboardBridge.App
                 AddRecent(transfer);
                 MarkCompleted(id);
 
+                // 接收完成即把原生内容写回剪贴板：用户直接 Ctrl+V。
+                bool restored = false;
+                if (_settingsProvider().AutoRestoreOnReceive)
+                {
+                    restored = TryAutoRestore(transfer);
+                }
+
+                // 这个信封收完了：进度小窗切换到其他进行中的信封，没有则收起。
+                ReportCurrentProgressOrHide();
+
                 try
                 {
                     _onTransferCompleted?.Invoke();
@@ -368,19 +394,19 @@ namespace ClipboardBridge.App
                     Log.Warn("刷新托盘菜单失败：" + ex.Message);
                 }
 
-                string hotkeyText = SafeHotkeyText();
+                string how = restored ? "｜剪贴板已还原，直接 Ctrl+V 粘贴" : (AutoRestoreSkippedReason(transfer) ?? "｜可右键托盘 →“粘贴最近接收”");
                 string balloonText;
                 if (package.Kind == TransferKind.Files)
                 {
-                    balloonText = "已收到 " + displayName + "（" + Formatting.Bytes(sizeBytes) + "）｜按 " + hotkeyText + " 粘贴";
+                    balloonText = "已收到 " + displayName + "（" + Formatting.Bytes(sizeBytes) + "）" + how;
                 }
                 else if (package.Kind == TransferKind.Image)
                 {
-                    balloonText = "已收到图片 " + displayName + "（" + Formatting.Bytes(sizeBytes) + "）｜按 " + hotkeyText + " 粘贴";
+                    balloonText = "已收到图片 " + displayName + "（" + Formatting.Bytes(sizeBytes) + "）" + how;
                 }
                 else
                 {
-                    balloonText = "已收到文本（" + Formatting.Bytes(sizeBytes) + "）｜按 " + hotkeyText + " 粘贴";
+                    balloonText = "已收到文本（" + Formatting.Bytes(sizeBytes) + "）" + how;
                 }
 
                 _balloon(balloonText, ToolTipIcon.Info, 4000);
@@ -398,6 +424,22 @@ namespace ClipboardBridge.App
             }
         }
 
+        /// <summary>接收完成但没自动写回剪贴板时，气泡里的原因（含可执行文件/自动还原关闭等）。</summary>
+        private string AutoRestoreSkippedReason(CompletedTransfer transfer)
+        {
+            if (transfer.ContainsExecutable && !_settingsProvider().AllowExecutablePaste)
+            {
+                return "｜含可执行文件，已保存到接收目录，未写入剪贴板";
+            }
+
+            if (!_settingsProvider().AutoRestoreOnReceive)
+            {
+                return "｜可右键托盘 →“粘贴最近接收”";
+            }
+
+            return "｜写入剪贴板失败，可右键托盘 →“粘贴最近接收”";
+        }
+
         private void AddRecent(CompletedTransfer transfer)
         {
             _recent.Add(transfer);
@@ -407,8 +449,183 @@ namespace ClipboardBridge.App
             }
         }
 
+        /// <summary>
+        /// 把一条已完成的传输以原生格式写回剪贴板：文件包 → FileDrop；图片 → 位图 + 文件（聊天/Word 按位图粘贴，
+        /// 资源管理器按文件粘贴，Ctrl+V 都能用）；文本 → UnicodeText。含可执行文件且未允许时不还原。
+        /// 失败只记日志并返回 false，不抛异常。
+        /// </summary>
+        private bool TryAutoRestore(CompletedTransfer transfer)
+        {
+            AppSettings settings = _settingsProvider();
+            if (transfer == null || settings.Mode != BridgeModes.Receiver || _disposed)
+            {
+                return false;
+            }
+
+            if (transfer.ContainsExecutable && !settings.AllowExecutablePaste)
+            {
+                Log.Info("「" + transfer.Name + "」含可执行文件，未自动还原到剪贴板");
+                return false;
+            }
+
+            DataObject dataObject = null;
+            Bitmap tempBitmap = null;
+            try
+            {
+                switch (transfer.Kind)
+                {
+                    case TransferKind.Files:
+                    {
+                        var paths = new List<string>();
+                        foreach (string path in transfer.TopLevelPaths)
+                        {
+                            if (!string.IsNullOrEmpty(path) && (File.Exists(path) || Directory.Exists(path)))
+                            {
+                                paths.Add(path);
+                            }
+                        }
+
+                        if (paths.Count == 0)
+                        {
+                            Log.Warn("接收的文件已不存在，无法自动还原：" + transfer.Id);
+                            return false;
+                        }
+
+                        dataObject = new DataObject();
+                        var list = new StringCollection();
+                        foreach (string path in paths)
+                        {
+                            list.Add(path);
+                        }
+
+                        dataObject.SetFileDropList(list);
+                        break;
+                    }
+
+                    case TransferKind.Image:
+                    {
+                        string path = transfer.TopLevelPaths.Count > 0 ? transfer.TopLevelPaths[0] : null;
+                        if (string.IsNullOrEmpty(path) || !File.Exists(path))
+                        {
+                            Log.Warn("接收的图片已不存在，无法自动还原：" + transfer.Id);
+                            return false;
+                        }
+
+                        tempBitmap = LoadIndependentBitmap(path);
+                        if (tempBitmap == null)
+                        {
+                            Log.Warn("读取接收的图片失败，无法自动还原：" + transfer.Id);
+                            return false;
+                        }
+
+                        dataObject = new DataObject();
+                        dataObject.SetImage(tempBitmap);
+                        var fileList = new StringCollection();
+                        fileList.Add(path);
+                        dataObject.SetFileDropList(fileList);
+                        break;
+                    }
+
+                    case TransferKind.Text:
+                    {
+                        dataObject = new DataObject();
+                        dataObject.SetText(transfer.TextContent ?? string.Empty, TextDataFormat.UnicodeText);
+                        break;
+                    }
+
+                    default:
+                        return false;
+                }
+
+                uint sequence;
+                Exception writeError;
+                if (!_clip.TryWriteDataObject(dataObject, out sequence, out writeError))
+                {
+                    Log.Warn("自动还原到剪贴板失败：" + (writeError != null ? writeError.Message : "未知错误"));
+                    return false;
+                }
+
+                Log.Info("已自动还原到剪贴板（" + KindLabel(transfer.Kind) + "「" + transfer.Name + "」），直接 Ctrl+V 即可粘贴");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("自动还原到剪贴板异常：" + ex.Message);
+                return false;
+            }
+            finally
+            {
+                try
+                {
+                    tempBitmap?.Dispose();
+                }
+                catch
+                {
+                    // 忽略释放异常。
+                }
+            }
+        }
+
+        /// <summary>发送端重发的重复块会再次把信封文本写到剪贴板：等通道安静 AutoRestoreQuietMs 后再还原一次原生内容。</summary>
+        private void ScheduleAutoRestore()
+        {
+            if (_disposed || Latest == null || !_settingsProvider().AutoRestoreOnReceive)
+            {
+                return;
+            }
+
+            _autoRestoreTimer.Stop();
+            _autoRestoreTimer.Start();
+        }
+
+        private void OnAutoRestoreTimerTick(object sender, EventArgs e)
+        {
+            _autoRestoreTimer.Stop();
+            if (_disposed)
+            {
+                return;
+            }
+
+            try
+            {
+                CompletedTransfer transfer = Latest;
+                if (transfer == null || !_settingsProvider().AutoRestoreOnReceive)
+                {
+                    return;
+                }
+
+                // 剪贴板若已经是我们写入的原生内容，或用户在等待期间复制了别的内容，都不要再覆盖。
+                if (_platform.GetSequence() == _clip.LastOwnSequence)
+                {
+                    return;
+                }
+
+                if (_platform.ContainsText(TextDataFormat.UnicodeText) || _platform.ContainsText(TextDataFormat.Text))
+                {
+                    string currentText = _platform.GetText(TextDataFormat.UnicodeText);
+                    if (string.IsNullOrEmpty(currentText))
+                    {
+                        currentText = _platform.GetText(TextDataFormat.Text);
+                    }
+
+                    if (!string.IsNullOrEmpty(currentText) && !EnvelopeCodec.LooksLikeEnvelope(currentText))
+                    {
+                        Log.Info("剪贴板已是非信封内容，跳过自动还原");
+                        return;
+                    }
+                }
+
+                TryAutoRestore(transfer);
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("自动还原检查失败：" + ex.Message);
+            }
+        }
+
         private void MarkCompleted(string id)
         {
+            _stallWarned.Remove(id);
             if (_completedSet.Add(id))
             {
                 _completedOrder.Add(id);
@@ -421,7 +638,158 @@ namespace ClipboardBridge.App
             }
         }
 
-        /// <summary>删除 Received 下早于 7 天且不在“最近 10 个”里的目录；任何失败都只记日志。</summary>
+        // ------------------------------------------------------------------
+        // 接收进度（常驻进度小窗）
+        // ------------------------------------------------------------------
+
+        /// <summary>收到新块：把最新进度推给小窗（每块都推，小窗自己重绘；同时确保停滞检查在跑）。</summary>
+        private void ReportReceiveProgress(string id)
+        {
+            AssemblyProgress progress;
+            if (!_assembler.TryGetProgress(id, out progress))
+            {
+                return;
+            }
+
+            _stallWarned.Remove(id);
+            EnsureProgressTimer();
+            PublishProgress(ToInfo(progress, false));
+        }
+
+        /// <summary>某个信封结束（完成/损坏）后：还有其他进行中的信封就切到最近更新的那个，否则收起小窗。</summary>
+        private void ReportCurrentProgressOrHide()
+        {
+            try
+            {
+                AssemblyProgress latest = null;
+                IList<AssemblyProgress> sessions = _assembler.GetInProgressSessions();
+                if (sessions != null)
+                {
+                    foreach (AssemblyProgress session in sessions)
+                    {
+                        if (latest == null || session.LastUpdateUtc > latest.LastUpdateUtc)
+                        {
+                            latest = session;
+                        }
+                    }
+                }
+
+                if (latest == null)
+                {
+                    PublishProgress(null);
+                    return;
+                }
+
+                EnsureProgressTimer();
+                PublishProgress(ToInfo(latest, _stallWarned.Contains(latest.Id)));
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("刷新接收进度失败：" + ex.Message);
+            }
+        }
+
+        private void PublishProgress(ReceiveProgressInfo info)
+        {
+            if (_progress == null)
+            {
+                return;
+            }
+
+            try
+            {
+                _progress(info);
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("进度小窗更新失败：" + ex.Message);
+            }
+        }
+
+        private static ReceiveProgressInfo ToInfo(AssemblyProgress progress, bool stalled)
+        {
+            return new ReceiveProgressInfo
+            {
+                Id = progress.Id,
+                Name = progress.Name,
+                ReceivedParts = progress.ReceivedParts,
+                TotalParts = progress.TotalParts,
+                Stalled = stalled,
+                MissingText = progress.MissingText
+            };
+        }
+
+        private void EnsureProgressTimer()
+        {
+            if (!_progressTimer.Enabled)
+            {
+                _progressTimer.Start();
+            }
+        }
+
+        /// <summary>
+        /// 停滞检查：有不完整信封且超过 _stallWarnMs 没有新块 → 警告一次并列出缺的块，小窗切到警告样式，
+        /// 提示用户在外网电脑托盘菜单“重发上一个文件”（发送端会整组再循环一遍，接收端按块去重补齐）。
+        /// 长期没有新块（StaleProgressHideMs）则先收起小窗；没有不完整信封时停止计时器。
+        /// </summary>
+        private void OnProgressTimerTick(object sender, EventArgs e)
+        {
+            try
+            {
+                IList<AssemblyProgress> sessions = _assembler.GetInProgressSessions();
+                if (sessions == null || sessions.Count == 0)
+                {
+                    _progressTimer.Stop();
+                    _stallWarned.Clear();
+                    PublishProgress(null);
+                    return;
+                }
+
+                DateTime now = DateTime.UtcNow;
+                AssemblyProgress latest = null;
+                foreach (AssemblyProgress progress in sessions)
+                {
+                    if (latest == null || progress.LastUpdateUtc > latest.LastUpdateUtc)
+                    {
+                        latest = progress;
+                    }
+
+                    double idleMs = (now - progress.LastUpdateUtc).TotalMilliseconds;
+                    if (!_stallWarned.Contains(progress.Id) && idleMs >= _stallWarnMs)
+                    {
+                        _stallWarned.Add(progress.Id);
+                        string missing = string.IsNullOrEmpty(progress.MissingText) ? (progress.TotalParts - progress.ReceivedParts).ToString() : progress.MissingText;
+                        string displayName = ToInfo(progress, true).DisplayName;
+                        Log.Warn("接收不完整：" + displayName + "已收 " + progress.ReceivedParts + "/" + progress.TotalParts + " 块，缺 " + missing + " 块，超过 " + _stallWarnMs + " ms 无新块");
+                        _balloon(
+                            "接收不完整：" + displayName + "缺 " + missing + " 块｜请在外网电脑右键托盘 →“重发上一个文件”",
+                            ToolTipIcon.Warning,
+                            8000);
+                    }
+                }
+
+                if (latest == null)
+                {
+                    PublishProgress(null);
+                    return;
+                }
+
+                if ((now - latest.LastUpdateUtc).TotalMilliseconds >= StaleProgressHideMs)
+                {
+                    // 长期没有任何新块：小窗先收起，会话保留，新块到达时再次弹出。
+                    PublishProgress(null);
+                    return;
+                }
+
+                PublishProgress(ToInfo(latest, _stallWarned.Contains(latest.Id)));
+            }
+            catch (Exception ex)
+            {
+                Log.Warn("接收进度检查失败：" + ex.Message);
+            }
+        }
+
+        /// <summary>删除 Received 下超过保留期（设置：3 天 / 1 周 / 1 个月）且不在“最近 10 个”里的目录；任何失败都只记日志。</summary>
         public void CleanupOldReceived(bool force)
         {
             DateTime now = DateTime.UtcNow;
@@ -455,7 +823,8 @@ namespace ClipboardBridge.App
                     }
                 }
 
-                DateTime cutoff = now.AddDays(-7);
+                int retentionDays = AppSettings.NormalizeRetentionDays(_settingsProvider().ReceiveRetentionDays);
+                DateTime cutoff = now.AddDays(-retentionDays);
                 foreach (string directory in Directory.GetDirectories(root))
                 {
                     try
@@ -472,7 +841,7 @@ namespace ClipboardBridge.App
                         }
 
                         Directory.Delete(directory, true);
-                        Log.Info("已清理过期的接收目录：" + Path.GetFileName(directory));
+                        Log.Info("已清理超过 " + retentionDays + " 天的接收目录：" + Path.GetFileName(directory));
                     }
                     catch (Exception ex)
                     {
@@ -487,14 +856,17 @@ namespace ClipboardBridge.App
         }
 
         // ------------------------------------------------------------------
-        // 热键 / 托盘菜单触发：还原为原生剪贴板并（视条件）模拟 Ctrl+V
+        // 托盘菜单：把最近完成的传输重新写回剪贴板
         // ------------------------------------------------------------------
 
-        /// <summary>把最近完成的传输还原到剪贴板，并按条件自动粘贴。仅接收端有效。</summary>
+        /// <summary>
+        /// 把最近完成的传输以原生格式写回剪贴板（不模拟按键，用户自己 Ctrl+V）。仅接收端有效。
+        /// 含可执行文件且未允许时只保留在接收目录。
+        /// </summary>
         public void PasteLatest()
         {
             AppSettings settings = _settingsProvider();
-            if (settings.Mode != BridgeModes.Receiver)
+            if (settings.Mode != BridgeModes.Receiver || _disposed)
             {
                 return;
             }
@@ -506,327 +878,29 @@ namespace ClipboardBridge.App
                 return;
             }
 
-            // 含可执行文件且未被允许：只保留在接收目录，不设置剪贴板、不模拟按键。
             if (transfer.ContainsExecutable && !settings.AllowExecutablePaste)
             {
-                Log.Warn("最近接收「" + transfer.Name + "」含可执行文件，未自动粘贴");
+                Log.Warn("最近接收「" + transfer.Name + "」含可执行文件，未写回剪贴板");
                 _balloon(
-                    "收到含可执行文件的文件包，已还原到接收目录，未自动粘贴。可在托盘「打开接收目录」中处理。",
+                    "收到含可执行文件的文件包，已保存在接收目录，未写入剪贴板。可在托盘「打开接收目录」中处理。",
                     ToolTipIcon.Warning,
                     7000);
                 return;
             }
 
-            // 开始新的还原前，先取消尚未执行的旧注入/恢复定时器。
-            CancelPendingPaste();
-
-            IntPtr foreground = _input.GetForegroundWindow();
-
-            // 当前剪贴板若仍是信封文本，记下来供粘贴后恢复；否则粘贴后不恢复（不改回非信封内容）。
-            string restoreText = null;
-            try
+            if (TryAutoRestore(transfer))
             {
-                if (_platform.ContainsText(TextDataFormat.UnicodeText) || _platform.ContainsText(TextDataFormat.Text))
-                {
-                    string currentText = _platform.GetText(TextDataFormat.UnicodeText);
-                    if (string.IsNullOrEmpty(currentText))
-                    {
-                        currentText = _platform.GetText(TextDataFormat.Text);
-                    }
-
-                    if (!string.IsNullOrEmpty(currentText) && EnvelopeCodec.LooksLikeEnvelope(currentText))
-                    {
-                        restoreText = currentText;
-                    }
-                }
+                _balloon("已写回剪贴板：" + transfer.Name + "｜直接 Ctrl+V 粘贴", ToolTipIcon.Info, 3000);
             }
-            catch (Exception ex)
+            else
             {
-                Log.Warn("读取当前剪贴板信封失败：" + ex.Message);
+                _balloon("写回剪贴板失败：" + transfer.Name, ToolTipIcon.Error, 5000);
             }
-
-            _restoreEnvelopeText = restoreText;
-
-            DataObject dataObject = null;
-            Bitmap tempBitmap = null;
-            bool written = false;
-            uint sequence = 0;
-            Exception writeError = null;
-
-            try
-            {
-                switch (transfer.Kind)
-                {
-                    case TransferKind.Files:
-                    {
-                        var paths = new List<string>();
-                        foreach (string path in transfer.TopLevelPaths)
-                        {
-                            if (!string.IsNullOrEmpty(path) && (File.Exists(path) || Directory.Exists(path)))
-                            {
-                                paths.Add(path);
-                            }
-                        }
-
-                        if (paths.Count == 0)
-                        {
-                            Log.Warn("最近接收的文件已不存在：" + transfer.Id);
-                            _balloon("接收目录中的文件已不存在，无法粘贴：" + transfer.Name, ToolTipIcon.Error, 5000);
-                            return;
-                        }
-
-                        if (paths.Count != transfer.TopLevelPaths.Count)
-                        {
-                            Log.Warn("最近接收的部分顶层项已不存在，仅还原仍存在的 " + paths.Count + "/" + transfer.TopLevelPaths.Count + " 项");
-                        }
-
-                        dataObject = new DataObject();
-                        var list = new StringCollection();
-                        foreach (string path in paths)
-                        {
-                            list.Add(path);
-                        }
-
-                        dataObject.SetFileDropList(list);
-                        break;
-                    }
-
-                    case TransferKind.Image:
-                    {
-                        string path = transfer.TopLevelPaths.Count > 0 ? transfer.TopLevelPaths[0] : null;
-                        if (string.IsNullOrEmpty(path) || !File.Exists(path))
-                        {
-                            Log.Warn("最近接收的图片已不存在：" + transfer.Id);
-                            _balloon("接收的图片文件已不存在，无法粘贴：" + transfer.Name, ToolTipIcon.Error, 5000);
-                            return;
-                        }
-
-                        tempBitmap = LoadIndependentBitmap(path);
-                        if (tempBitmap == null)
-                        {
-                            _balloon("读取接收的图片失败，无法粘贴", ToolTipIcon.Error, 5000);
-                            return;
-                        }
-
-                        dataObject = new DataObject();
-                        dataObject.SetImage(tempBitmap);
-                        break;
-                    }
-
-                    case TransferKind.Text:
-                    {
-                        dataObject = new DataObject();
-                        dataObject.SetText(transfer.TextContent ?? string.Empty, TextDataFormat.UnicodeText);
-                        break;
-                    }
-
-                    default:
-                        return;
-                }
-
-                written = _clip.TryWriteDataObject(dataObject, out sequence, out writeError);
-            }
-            catch (Exception ex)
-            {
-                writeError = ex;
-                written = false;
-            }
-            finally
-            {
-                try
-                {
-                    tempBitmap?.Dispose();
-                }
-                catch
-                {
-                    // 忽略释放异常。
-                }
-            }
-
-            if (!written)
-            {
-                string reason = writeError != null ? writeError.Message : "未知错误";
-                Log.Warn("写入原生剪贴板失败：" + reason);
-                _balloon("还原到剪贴板失败：" + reason, ToolTipIcon.Error, 5000);
-                return;
-            }
-
-            _nativeWriteSequence = sequence;
-            _targetWindow = foreground;
-            _waitingToInject = true;
-            _injectWatch.Reset();
-            _injectWatch.Start();
-            _injectTimer.Interval = _injectPollIntervalMs;
-            _injectTimer.Start();
-
-            Log.Info("已还原到剪贴板（" + KindLabel(transfer.Kind) + "「" + transfer.Name + "」），等待修饰键释放，前台窗口=" + foreground.ToInt64());
-        }
-
-        private void OnInjectTimerTick(object sender, EventArgs e)
-        {
-            if (!_waitingToInject)
-            {
-                _injectTimer.Stop();
-                return;
-            }
-
-            try
-            {
-                AppSettings settings = _settingsProvider();
-                if (settings.Mode != BridgeModes.Receiver)
-                {
-                    CancelPendingPaste();
-                    Log.Info("已切换为发送端模式，取消尚未执行的自动粘贴");
-                    return;
-                }
-
-                bool foregroundUnchanged = _input.GetForegroundWindow() == _targetWindow;
-                bool modifiersDown = _input.AreModifiersDown();
-
-                // 安全保护：等待期间若剪贴板被其他程序改动，注入 Ctrl+V 会粘贴别的内容，改为不注入并提示手动粘贴。
-                if (foregroundUnchanged && _platform.GetSequence() != _nativeWriteSequence)
-                {
-                    _waitingToInject = false;
-                    _injectTimer.Stop();
-                    Log.Info("等待粘贴期间剪贴板被修改，取消自动粘贴");
-                    _balloon("剪贴板内容已变化，已取消自动粘贴，请按 Ctrl+V 粘贴", ToolTipIcon.Info, 4000);
-                    return;
-                }
-
-                // 总超时/前台窗口变化优先于“已松键”判断：即使这次 tick 因 UI 线程繁忙而晚到、
-                // 修饰键在等待期间已经松开，只要已超过总超时就不再自动注入，只提示手动 Ctrl+V。
-                if (!foregroundUnchanged || _injectWatch.ElapsedMilliseconds >= _injectTimeoutMs)
-                {
-                    _waitingToInject = false;
-                    _injectTimer.Stop();
-                    Log.Info("未自动粘贴：" + (!foregroundUnchanged ? "前台窗口已变化" : "等待修饰键释放超时"));
-                    _balloon("已还原到剪贴板，请按 Ctrl+V 粘贴", ToolTipIcon.Info, 4000);
-                    return;
-                }
-
-                if (!modifiersDown)
-                {
-                    _waitingToInject = false;
-                    _injectTimer.Stop();
-
-                    bool sent = false;
-                    try
-                    {
-                        sent = _input.SendCtrlV();
-                    }
-                    catch (Exception ex)
-                    {
-                        Log.Error("模拟 Ctrl+V 异常", ex);
-                    }
-
-                    if (sent)
-                    {
-                        Log.Info("已模拟 Ctrl+V，目标窗口句柄=" + _targetWindow.ToInt64());
-                        if (settings.RestoreClipboardAfterPaste && _restoreEnvelopeText != null)
-                        {
-                            _restoreTimer.Interval = _restoreDelayMs;
-                            _restoreTimer.Stop();
-                            _restoreTimer.Start();
-                        }
-                        else
-                        {
-                            _restoreEnvelopeText = null;
-                        }
-                    }
-                    else
-                    {
-                        Log.Warn("模拟 Ctrl+V 失败，已保留原生剪贴板内容");
-                        _balloon("已还原到剪贴板，请按 Ctrl+V 粘贴", ToolTipIcon.Info, 4000);
-                    }
-
-                    return;
-                }
-            }
-            catch (Exception ex)
-            {
-                _waitingToInject = false;
-                _injectTimer.Stop();
-                Log.Error("等待自动粘贴异常", ex);
-                _balloon("已还原到剪贴板，请按 Ctrl+V 粘贴", ToolTipIcon.Info, 4000);
-            }
-        }
-
-        private void OnRestoreTimerTick(object sender, EventArgs e)
-        {
-            _restoreTimer.Stop();
-            try
-            {
-                AppSettings settings = _settingsProvider();
-                string envelope = _restoreEnvelopeText;
-                _restoreEnvelopeText = null;
-
-                if (!settings.RestoreClipboardAfterPaste || settings.Mode != BridgeModes.Receiver)
-                {
-                    return;
-                }
-
-                if (string.IsNullOrEmpty(envelope))
-                {
-                    return;
-                }
-
-                // 仅当剪贴板仍是我们写入的原生内容时恢复；被别的程序改过就不动它。
-                if (_platform.GetSequence() != _nativeWriteSequence)
-                {
-                    Log.Info("剪贴板已被其他程序修改，跳过恢复原信封");
-                    return;
-                }
-
-                Exception error;
-                if (_clip.TryWriteText(envelope, out _, out error))
-                {
-                    Log.Info("已恢复原剪贴板信封（" + envelope.Length + " 字符）");
-                }
-                else
-                {
-                    Log.Warn("恢复原剪贴板信封失败：" + (error != null ? error.Message : "未知错误"));
-                }
-            }
-            catch (Exception ex)
-            {
-                Log.Error("恢复原剪贴板信封异常", ex);
-            }
-        }
-
-        /// <summary>取消尚未执行的注入轮询与剪贴板恢复（模式切换、退出、重新触发时调用）。</summary>
-        public void CancelPendingPaste()
-        {
-            try
-            {
-                _injectTimer.Stop();
-                _restoreTimer.Stop();
-            }
-            catch
-            {
-                // 忽略。
-            }
-
-            _waitingToInject = false;
-            _restoreEnvelopeText = null;
-            _injectWatch.Reset();
         }
 
         // ------------------------------------------------------------------
         // 工具方法
         // ------------------------------------------------------------------
-
-        private string SafeHotkeyText()
-        {
-            try
-            {
-                string text = _hotkeyTextProvider();
-                return string.IsNullOrWhiteSpace(text) ? HotkeyRules.DefaultText : text;
-            }
-            catch
-            {
-                return HotkeyRules.DefaultText;
-            }
-        }
 
         private static Bitmap LoadIndependentBitmap(string path)
         {
@@ -886,6 +960,13 @@ namespace ClipboardBridge.App
             }
 
             return "png";
+        }
+
+        /// <summary>损坏/截断气泡的后缀：标明实际收到的信封长度，便于判断是否被通道按长度截断。</summary>
+        private static string ReceivedSizeSuffix(string text)
+        {
+            int length = text != null ? text.Length : 0;
+            return "（收到 " + Formatting.EnvelopeSize(length) + "，按字符）";
         }
 
         /// <summary>
@@ -1057,21 +1138,14 @@ namespace ClipboardBridge.App
             }
 
             _disposed = true;
-            try
-            {
-                CancelPendingPaste();
-            }
-            catch
-            {
-                // 忽略。
-            }
+            PublishProgress(null);
 
             try
             {
-                _injectTimer.Tick -= OnInjectTimerTick;
-                _restoreTimer.Tick -= OnRestoreTimerTick;
-                _injectTimer.Dispose();
-                _restoreTimer.Dispose();
+                _progressTimer.Tick -= OnProgressTimerTick;
+                _autoRestoreTimer.Tick -= OnAutoRestoreTimerTick;
+                _progressTimer.Dispose();
+                _autoRestoreTimer.Dispose();
             }
             catch
             {

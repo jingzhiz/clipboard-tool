@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -185,56 +184,26 @@ namespace ClipboardBridge.Native.Tests
         }
 
         /// <summary>
-        /// 测试用热键候选：都是不常用的 Ctrl+Alt+Shift 组合，避免与常见软件冲突；不包含系统保留组合。
+        /// 当前进程对 HKCU Run 无写权限时（如低完整性/受限令牌的沙箱会话）抛出 SkipTestException，
+        /// 供依赖真实写入启动项的用例在开头调用。
         /// </summary>
-        public static IReadOnlyList<HotkeyGesture> BuildHotkeyCandidates()
+        public static void SkipIfRunKeyNotWritable()
         {
-            var candidates = new List<HotkeyGesture>();
-            HotkeyModifiers modifiers = HotkeyModifiers.Control | HotkeyModifiers.Alt | HotkeyModifiers.Shift;
-
-            for (int f = 11; f >= 1; f--)
+            try
             {
-                candidates.Add(new HotkeyGesture(modifiers, Keys.F1 + (f - 1)));
-            }
-            for (int digit = 0; digit <= 9; digit++)
-            {
-                candidates.Add(new HotkeyGesture(modifiers, Keys.D0 + digit));
-            }
-
-            Keys[] letters = { Keys.Y, Keys.U, Keys.I, Keys.O, Keys.P, Keys.H, Keys.J, Keys.K, Keys.L, Keys.N, Keys.M, Keys.G, Keys.B };
-            for (int i = 0; i < letters.Length; i++)
-            {
-                candidates.Add(new HotkeyGesture(modifiers, letters[i]));
-            }
-
-            return candidates;
-        }
-
-        /// <summary>
-        /// 探测并返回至少 count 个当前能成功注册的空闲热键组合（探测后立即释放）。
-        /// 候选全部被占用时抛出 SkipTestException。
-        /// </summary>
-        public static List<HotkeyGesture> FindFreeHotkeys(HotkeyManager manager, int probeId, int count)
-        {
-            var free = new List<HotkeyGesture>();
-            foreach (HotkeyGesture candidate in BuildHotkeyCandidates())
-            {
-                if (manager.TryRegister(probeId, candidate))
+                using (Registry.CurrentUser.OpenSubKey(RunKeyPath, true))
                 {
-                    manager.Unregister(probeId);
-                    free.Add(candidate);
-                    if (free.Count >= count)
-                    {
-                        break;
-                    }
+                    // 仅探测可写打开；不写入任何值。
                 }
             }
-
-            if (free.Count < count)
+            catch (UnauthorizedAccessException ex)
             {
-                Assert.Skip("找不到足够的空闲测试热键组合（候选组合可能都被其他程序占用）。");
+                Assert.Skip("当前进程无权写 HKCU Run（" + ex.Message + "）；跳过需要真实写入注册表的用例。");
             }
-            return free;
+            catch (System.Security.SecurityException ex)
+            {
+                Assert.Skip("当前进程无权写 HKCU Run（" + ex.Message + "）；跳过需要真实写入注册表的用例。");
+            }
         }
 
         /// <summary>直接删除 HKCU Run 下的测试值，作为清理的最终保险。</summary>
@@ -283,5 +252,8 @@ namespace ClipboardBridge.Native.Tests
         [DllImport("user32.dll")]
         [return: MarshalAs(UnmanagedType.Bool)]
         public static extern bool IsWindowVisible(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr GetForegroundWindow();
     }
 }

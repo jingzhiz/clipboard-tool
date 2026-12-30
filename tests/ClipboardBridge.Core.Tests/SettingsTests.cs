@@ -28,10 +28,13 @@ namespace ClipboardBridge.Core.Tests
                     MaxImageDimension = 1024,
                     MaxAutoPackMegabytes = 42,
                     ChunkingEnabled = true,
+                    ChunkThresholdMegabytes = 7,
                     ChunkPayloadChars = 12345,
                     ChunkIntervalMs = 1000,
-                    ReceiverHotkey = "Ctrl+Shift+F10",
-                    RestoreClipboardAfterPaste = false,
+                    RestoreNativeAfterSend = false,
+                    TextOnlyClipboardWrite = false,
+                    AutoRestoreOnReceive = false,
+                    ReceiveRetentionDays = 30,
                     AutoStart = true,
                     AllowExecutablePaste = true
                 };
@@ -44,8 +47,9 @@ namespace ClipboardBridge.Core.Tests
                 string[] expectedKeys =
                 {
                     "\"mode\"", "\"autoPackFiles\"", "\"autoPackImages\"", "\"imageEncoding\"", "\"jpegQuality\"",
-                    "\"maxImageDimension\"", "\"maxAutoPackMegabytes\"", "\"chunkingEnabled\"", "\"chunkPayloadChars\"",
-                    "\"chunkIntervalMs\"", "\"receiverHotkey\"", "\"restoreClipboardAfterPaste\"", "\"autoStart\"",
+                    "\"maxImageDimension\"", "\"maxAutoPackMegabytes\"", "\"chunkingEnabled\"", "\"chunkThresholdMegabytes\"",
+                    "\"chunkPayloadChars\"", "\"chunkIntervalMs\"", "\"restoreNativeAfterSend\"", "\"receiveRetentionDays\"",
+                    "\"textOnlyClipboardWrite\"", "\"autoRestoreOnReceive\"", "\"autoStart\"",
                     "\"allowExecutablePaste\""
                 };
                 foreach (string key in expectedKeys)
@@ -53,6 +57,9 @@ namespace ClipboardBridge.Core.Tests
                     Assert.Contains(key, json, "missing camelCase key in JSON");
                 }
 
+                Assert.False(json.Contains("\"receiverHotkey\""), "removed hotkey key must not be written anymore");
+                Assert.False(json.Contains("\"restoreClipboardAfterPaste\""), "removed restore-after-paste key must not be written anymore");
+                Assert.False(json.Contains("\"chunkRepeatRounds\""), "removed repeat-rounds key must not be written anymore");
                 Assert.False(json.Contains("\"Mode\""), "PascalCase key found in JSON");
                 Assert.False(json.Contains("\"JpegQuality\""), "PascalCase key found in JSON");
 
@@ -66,10 +73,13 @@ namespace ClipboardBridge.Core.Tests
                 Assert.Equal(original.MaxImageDimension, loaded.MaxImageDimension);
                 Assert.Equal(original.MaxAutoPackMegabytes, loaded.MaxAutoPackMegabytes);
                 Assert.Equal(original.ChunkingEnabled, loaded.ChunkingEnabled);
+                Assert.Equal(original.ChunkThresholdMegabytes, loaded.ChunkThresholdMegabytes);
                 Assert.Equal(original.ChunkPayloadChars, loaded.ChunkPayloadChars);
                 Assert.Equal(original.ChunkIntervalMs, loaded.ChunkIntervalMs);
-                Assert.Equal(original.ReceiverHotkey, loaded.ReceiverHotkey);
-                Assert.Equal(original.RestoreClipboardAfterPaste, loaded.RestoreClipboardAfterPaste);
+                Assert.Equal(original.RestoreNativeAfterSend, loaded.RestoreNativeAfterSend);
+                Assert.Equal(original.TextOnlyClipboardWrite, loaded.TextOnlyClipboardWrite);
+                Assert.Equal(original.AutoRestoreOnReceive, loaded.AutoRestoreOnReceive);
+                Assert.Equal(original.ReceiveRetentionDays, loaded.ReceiveRetentionDays);
                 Assert.Equal(original.AutoStart, loaded.AutoStart);
                 Assert.Equal(original.AllowExecutablePaste, loaded.AllowExecutablePaste);
 
@@ -80,7 +90,7 @@ namespace ClipboardBridge.Core.Tests
                 AppSettings reloaded = store.Load();
                 Assert.Equal(BridgeModes.Receiver, reloaded.Mode);
                 Assert.Equal(77, reloaded.JpegQuality);
-                Assert.Equal(original.ReceiverHotkey, reloaded.ReceiverHotkey);
+                Assert.Equal(original.ReceiveRetentionDays, reloaded.ReceiveRetentionDays);
                 Assert.False(File.Exists(path + ".tmp"), "temp file left behind after overwrite");
             }
         }
@@ -127,15 +137,72 @@ namespace ClipboardBridge.Core.Tests
                 Assert.True(partial.AutoStart);
                 Assert.True(partial.AutoPackFiles, "missing bool should use default true");
                 Assert.True(partial.AutoPackImages);
-                Assert.True(partial.RestoreClipboardAfterPaste);
+                Assert.True(partial.RestoreNativeAfterSend, "sender should restore native clipboard content after text-only writes by default");
+                Assert.True(partial.TextOnlyClipboardWrite);
+                Assert.True(partial.AutoRestoreOnReceive);
                 Assert.Equal("auto", partial.ImageEncoding);
                 Assert.Equal(0, partial.MaxImageDimension);
-                Assert.Equal(10, partial.MaxAutoPackMegabytes);
-                Assert.False(partial.ChunkingEnabled);
-                Assert.Equal(300000, partial.ChunkPayloadChars);
-                Assert.Equal(800, partial.ChunkIntervalMs);
-                Assert.Equal("Ctrl+Alt+V", partial.ReceiverHotkey);
+                Assert.Equal(50, partial.MaxAutoPackMegabytes);
+                Assert.True(partial.ChunkingEnabled);
+                Assert.Equal(10, partial.ChunkThresholdMegabytes, "envelopes are chunked only above 10 MB by default");
+                Assert.Equal(3 * 1024 * 1024, partial.ChunkPayloadChars);
+                Assert.Equal(300, partial.ChunkIntervalMs);
+                Assert.Equal(3, partial.ReceiveRetentionDays, "received files should be kept for 3 days by default");
                 Assert.False(partial.AllowExecutablePaste);
+
+                // 已废弃的热键/粘贴后恢复字段：旧文件里有也直接忽略，其余按默认
+                string legacyHotkeyPath = temp.Combine("legacy-hotkey.json");
+                File.WriteAllText(legacyHotkeyPath, "{\"receiverHotkey\":\"Ctrl+Shift+K\",\"restoreClipboardAfterPaste\":false}", new UTF8Encoding(false));
+                AssertDefaults(new SettingsStore(legacyHotkeyPath).Load());
+
+                // 旧版设置文件（没有 chunkRepeatRounds / chunkThresholdMegabytes、分块默认关闭）→ 升级后自动开启分块
+                string legacyPath = temp.Combine("legacy.json");
+                File.WriteAllText(legacyPath, "{\"mode\":\"sender\",\"chunkingEnabled\":false,\"chunkPayloadChars\":200000}", new UTF8Encoding(false));
+                AppSettings legacy = new SettingsStore(legacyPath).Load();
+                Assert.True(legacy.ChunkingEnabled, "legacy settings without chunkThresholdMegabytes should get chunking enabled");
+                Assert.Equal(10, legacy.ChunkThresholdMegabytes);
+                Assert.Equal(200000, legacy.ChunkPayloadChars);
+
+                // 旧版本把旧默认值原样写进了文件（30 万 / 800 ms，后来的 100 万 / 500 ms）→ 视为没改过，升级到新默认（3 MB / 300 ms）
+                string oldDefaultAPath = temp.Combine("old-default-a.json");
+                File.WriteAllText(oldDefaultAPath, "{\"chunkPayloadChars\":300000,\"chunkIntervalMs\":800}", new UTF8Encoding(false));
+                AppSettings oldDefaultA = new SettingsStore(oldDefaultAPath).Load();
+                Assert.Equal(3 * 1024 * 1024, oldDefaultA.ChunkPayloadChars);
+                Assert.Equal(300, oldDefaultA.ChunkIntervalMs);
+
+                string oldDefaultBPath = temp.Combine("old-default-b.json");
+                File.WriteAllText(oldDefaultBPath, "{\"chunkPayloadChars\":1000000,\"chunkIntervalMs\":500,\"chunkRepeatRounds\":2}", new UTF8Encoding(false));
+                AppSettings oldDefaultB = new SettingsStore(oldDefaultBPath).Load();
+                Assert.Equal(3 * 1024 * 1024, oldDefaultB.ChunkPayloadChars, "previous-version default (1 MB) also upgrades to the new default");
+                Assert.Equal(300, oldDefaultB.ChunkIntervalMs);
+                Assert.Equal(10, oldDefaultB.ChunkThresholdMegabytes, "previous-version file gets the new threshold default");
+
+                // 上一版的 5 MB 默认同样升级
+                string oldDefaultCPath = temp.Combine("old-default-c.json");
+                File.WriteAllText(oldDefaultCPath, "{\"chunkPayloadChars\":5242880,\"chunkRepeatRounds\":2}", new UTF8Encoding(false));
+                Assert.Equal(3 * 1024 * 1024, new SettingsStore(oldDefaultCPath).Load().ChunkPayloadChars);
+
+                // 只动旧默认值：用户自己填的间隔即使很接近也保留
+                string customPath = temp.Combine("custom-interval.json");
+                File.WriteAllText(customPath, "{\"chunkPayloadChars\":1000000,\"chunkIntervalMs\":400}", new UTF8Encoding(false));
+                AppSettings custom = new SettingsStore(customPath).Load();
+                Assert.Equal(3 * 1024 * 1024, custom.ChunkPayloadChars);
+                Assert.Equal(400, custom.ChunkIntervalMs);
+
+                // 上一版文件显式关闭分块（有 chunkRepeatRounds）→ 尊重用户选择
+                string explicitOffPath = temp.Combine("explicit-off.json");
+                File.WriteAllText(explicitOffPath, "{\"chunkingEnabled\":false,\"chunkRepeatRounds\":3}", new UTF8Encoding(false));
+                AppSettings explicitOff = new SettingsStore(explicitOffPath).Load();
+                Assert.False(explicitOff.ChunkingEnabled);
+                Assert.Equal(10, explicitOff.ChunkThresholdMegabytes);
+
+                // 本版文件：显式关闭分块与自定义阈值都原样保留
+                string currentPath = temp.Combine("current.json");
+                File.WriteAllText(currentPath, "{\"chunkingEnabled\":false,\"chunkThresholdMegabytes\":25,\"chunkPayloadChars\":5242880}", new UTF8Encoding(false));
+                AppSettings current = new SettingsStore(currentPath).Load();
+                Assert.False(current.ChunkingEnabled);
+                Assert.Equal(25, current.ChunkThresholdMegabytes);
+                Assert.Equal(5 * 1024 * 1024, current.ChunkPayloadChars, "current-format files keep an explicit 5 MB chunk size");
 
                 // UTF-8 BOM 容忍
                 string bomPath = temp.Combine("bom.json");
@@ -169,31 +236,37 @@ namespace ClipboardBridge.Core.Tests
                 JpegQuality = 5,
                 MaxImageDimension = -3,
                 MaxAutoPackMegabytes = 0,
+                ChunkThresholdMegabytes = 0,
                 ChunkPayloadChars = 1,
                 ChunkIntervalMs = 999999,
-                ReceiverHotkey = "   ",
+                ReceiveRetentionDays = 14,
                 AutoPackFiles = false,
                 AutoPackImages = false,
                 ChunkingEnabled = true,
-                RestoreClipboardAfterPaste = false,
+                RestoreNativeAfterSend = false,
                 AutoStart = true,
                 AllowExecutablePaste = true
             };
 
             AppSettings normalized = SettingsStore.Normalize(dirty);
             Assert.False(ReferenceEquals(dirty, normalized), "Normalize should return a new object");
+            Assert.Equal(3, AppSettings.RetentionChoices.Length, "retention offers exactly three choices");
+            Assert.Equal(3, AppSettings.RetentionChoices[0], "retention offers 3 days");
+            Assert.Equal(7, AppSettings.RetentionChoices[1], "retention offers 1 week");
+            Assert.Equal(30, AppSettings.RetentionChoices[2], "retention offers 1 month");
             Assert.Equal(BridgeModes.Receiver, normalized.Mode);
             Assert.Equal("auto", normalized.ImageEncoding);
             Assert.Equal(40, normalized.JpegQuality);
             Assert.Equal(0, normalized.MaxImageDimension);
             Assert.Equal(1, normalized.MaxAutoPackMegabytes);
+            Assert.Equal(1, normalized.ChunkThresholdMegabytes);
             Assert.Equal(10000, normalized.ChunkPayloadChars);
             Assert.Equal(5000, normalized.ChunkIntervalMs);
-            Assert.Equal("Ctrl+Alt+V", normalized.ReceiverHotkey);
+            Assert.Equal(3, normalized.ReceiveRetentionDays, "retention outside the three choices falls back to 3 days");
             Assert.False(normalized.AutoPackFiles);
             Assert.False(normalized.AutoPackImages);
             Assert.True(normalized.ChunkingEnabled);
-            Assert.False(normalized.RestoreClipboardAfterPaste);
+            Assert.False(normalized.RestoreNativeAfterSend);
             Assert.True(normalized.AutoStart);
             Assert.True(normalized.AllowExecutablePaste);
 
@@ -203,9 +276,10 @@ namespace ClipboardBridge.Core.Tests
             Assert.Equal(5, dirty.JpegQuality);
             Assert.Equal(-3, dirty.MaxImageDimension);
             Assert.Equal(0, dirty.MaxAutoPackMegabytes);
+            Assert.Equal(0, dirty.ChunkThresholdMegabytes);
             Assert.Equal(1, dirty.ChunkPayloadChars);
             Assert.Equal(999999, dirty.ChunkIntervalMs);
-            Assert.Equal("   ", dirty.ReceiverHotkey);
+            Assert.Equal(14, dirty.ReceiveRetentionDays);
 
             var high = new AppSettings
             {
@@ -214,9 +288,10 @@ namespace ClipboardBridge.Core.Tests
                 JpegQuality = 1000,
                 MaxImageDimension = 999999,
                 MaxAutoPackMegabytes = 1000,
+                ChunkThresholdMegabytes = 500,
                 ChunkPayloadChars = 99999999,
                 ChunkIntervalMs = 99999999,
-                ReceiverHotkey = " Alt+X "
+                ReceiveRetentionDays = 7
             };
             AppSettings highNormalized = SettingsStore.Normalize(high);
             Assert.Equal(BridgeModes.Sender, highNormalized.Mode);
@@ -224,9 +299,10 @@ namespace ClipboardBridge.Core.Tests
             Assert.Equal(100, highNormalized.JpegQuality);
             Assert.Equal(16384, highNormalized.MaxImageDimension);
             Assert.Equal(100, highNormalized.MaxAutoPackMegabytes);
-            Assert.Equal(5000000, highNormalized.ChunkPayloadChars);
+            Assert.Equal(100, highNormalized.ChunkThresholdMegabytes);
+            Assert.Equal(20 * 1024 * 1024, highNormalized.ChunkPayloadChars);
             Assert.Equal(5000, highNormalized.ChunkIntervalMs);
-            Assert.Equal("Alt+X", highNormalized.ReceiverHotkey);
+            Assert.Equal(7, highNormalized.ReceiveRetentionDays, "a listed choice is kept as is");
 
             var atBounds = new AppSettings
             {
@@ -235,17 +311,20 @@ namespace ClipboardBridge.Core.Tests
                 JpegQuality = 40,
                 MaxImageDimension = 0,
                 MaxAutoPackMegabytes = 1,
+                ChunkThresholdMegabytes = 1,
                 ChunkPayloadChars = 10000,
                 ChunkIntervalMs = 200,
-                ReceiverHotkey = "Ctrl+Alt+V"
+                ReceiveRetentionDays = 30
             };
             Assert.Equal(BridgeModes.Receiver, SettingsStore.Normalize(atBounds).Mode);
             Assert.Equal("png", SettingsStore.Normalize(atBounds).ImageEncoding);
             Assert.Equal(40, SettingsStore.Normalize(atBounds).JpegQuality);
             Assert.Equal(0, SettingsStore.Normalize(atBounds).MaxImageDimension);
             Assert.Equal(1, SettingsStore.Normalize(atBounds).MaxAutoPackMegabytes);
+            Assert.Equal(1, SettingsStore.Normalize(atBounds).ChunkThresholdMegabytes);
             Assert.Equal(10000, SettingsStore.Normalize(atBounds).ChunkPayloadChars);
             Assert.Equal(200, SettingsStore.Normalize(atBounds).ChunkIntervalMs);
+            Assert.Equal(30, SettingsStore.Normalize(atBounds).ReceiveRetentionDays);
 
             AppSettings fromNull = SettingsStore.Normalize(null);
             Assert.NotNull(fromNull);
@@ -253,8 +332,10 @@ namespace ClipboardBridge.Core.Tests
 
             Assert.Equal("sender", SettingsStore.Normalize(new AppSettings { Mode = "sender" }).Mode);
             Assert.Equal("jpeg", SettingsStore.Normalize(new AppSettings { ImageEncoding = "jpeg" }).ImageEncoding);
-            Assert.Equal("Ctrl+Alt+V", SettingsStore.Normalize(new AppSettings { ReceiverHotkey = null }).ReceiverHotkey);
-            Assert.Equal("Ctrl+Alt+V", SettingsStore.Normalize(new AppSettings { ReceiverHotkey = "" }).ReceiverHotkey);
+            Assert.Equal(3, SettingsStore.Normalize(new AppSettings { ReceiveRetentionDays = 0 }).ReceiveRetentionDays);
+            Assert.Equal(3, SettingsStore.Normalize(new AppSettings { ReceiveRetentionDays = -5 }).ReceiveRetentionDays);
+            Assert.Equal(7, AppSettings.NormalizeRetentionDays(7));
+            Assert.Equal(3, AppSettings.NormalizeRetentionDays(365));
         }
 
         public static void CloneIsDeepCopy()
@@ -269,12 +350,13 @@ namespace ClipboardBridge.Core.Tests
                 MaxImageDimension = 512,
                 MaxAutoPackMegabytes = 33,
                 ChunkingEnabled = true,
+                ChunkThresholdMegabytes = 8,
                 ChunkPayloadChars = 22222,
                 ChunkIntervalMs = 444,
-                ReceiverHotkey = "Win+Shift+A",
-                RestoreClipboardAfterPaste = false,
+                RestoreNativeAfterSend = false,
                 AutoStart = true,
-                AllowExecutablePaste = true
+                AllowExecutablePaste = true,
+                ReceiveRetentionDays = 7
             };
 
             AppSettings clone = original.Clone();
@@ -288,25 +370,28 @@ namespace ClipboardBridge.Core.Tests
             Assert.Equal(original.MaxImageDimension, clone.MaxImageDimension);
             Assert.Equal(original.MaxAutoPackMegabytes, clone.MaxAutoPackMegabytes);
             Assert.Equal(original.ChunkingEnabled, clone.ChunkingEnabled);
+            Assert.Equal(original.ChunkThresholdMegabytes, clone.ChunkThresholdMegabytes);
             Assert.Equal(original.ChunkPayloadChars, clone.ChunkPayloadChars);
             Assert.Equal(original.ChunkIntervalMs, clone.ChunkIntervalMs);
-            Assert.Equal(original.ReceiverHotkey, clone.ReceiverHotkey);
-            Assert.Equal(original.RestoreClipboardAfterPaste, clone.RestoreClipboardAfterPaste);
+            Assert.Equal(original.RestoreNativeAfterSend, clone.RestoreNativeAfterSend);
             Assert.Equal(original.AutoStart, clone.AutoStart);
             Assert.Equal(original.AllowExecutablePaste, clone.AllowExecutablePaste);
+            Assert.Equal(original.ReceiveRetentionDays, clone.ReceiveRetentionDays);
 
             clone.Mode = BridgeModes.Receiver;
             clone.JpegQuality = 50;
             clone.AutoPackFiles = true;
             clone.ChunkingEnabled = false;
-            clone.ReceiverHotkey = "Ctrl+Alt+X";
+            clone.ChunkThresholdMegabytes = 40;
+            clone.ReceiveRetentionDays = 30;
             clone.AllowExecutablePaste = false;
 
             Assert.Equal(BridgeModes.Sender, original.Mode);
             Assert.Equal(66, original.JpegQuality);
             Assert.False(original.AutoPackFiles);
             Assert.True(original.ChunkingEnabled);
-            Assert.Equal("Win+Shift+A", original.ReceiverHotkey);
+            Assert.Equal(8, original.ChunkThresholdMegabytes);
+            Assert.Equal(7, original.ReceiveRetentionDays);
             Assert.True(original.AllowExecutablePaste);
         }
 
@@ -326,9 +411,10 @@ namespace ClipboardBridge.Core.Tests
                     JpegQuality = -100,
                     MaxImageDimension = -1,
                     MaxAutoPackMegabytes = 1000,
+                    ChunkThresholdMegabytes = -7,
                     ChunkPayloadChars = -5,
                     ChunkIntervalMs = 0,
-                    ReceiverHotkey = null
+                    ReceiveRetentionDays = 14
                 };
 
                 store.Save(dirty);
@@ -337,7 +423,7 @@ namespace ClipboardBridge.Core.Tests
 
                 // Save 不应修改入参
                 Assert.Equal("bad", dirty.Mode);
-                Assert.Null(dirty.ReceiverHotkey);
+                Assert.Equal(14, dirty.ReceiveRetentionDays);
                 Assert.Equal(-100, dirty.JpegQuality);
 
                 AppSettings loaded = store.Load();
@@ -346,9 +432,10 @@ namespace ClipboardBridge.Core.Tests
                 Assert.Equal(40, loaded.JpegQuality);
                 Assert.Equal(0, loaded.MaxImageDimension);
                 Assert.Equal(100, loaded.MaxAutoPackMegabytes);
+                Assert.Equal(1, loaded.ChunkThresholdMegabytes);
                 Assert.Equal(10000, loaded.ChunkPayloadChars);
                 Assert.Equal(200, loaded.ChunkIntervalMs);
-                Assert.Equal("Ctrl+Alt+V", loaded.ReceiverHotkey);
+                Assert.Equal(3, loaded.ReceiveRetentionDays);
 
                 Assert.Throws<ArgumentNullException>(() => store.Save(null));
                 Assert.False(File.Exists(path + ".tmp"), "temp file left behind after failed Save");
@@ -413,12 +500,15 @@ namespace ClipboardBridge.Core.Tests
             Assert.Equal("auto", settings.ImageEncoding);
             Assert.Equal(90, settings.JpegQuality);
             Assert.Equal(0, settings.MaxImageDimension);
-            Assert.Equal(10, settings.MaxAutoPackMegabytes);
-            Assert.False(settings.ChunkingEnabled);
-            Assert.Equal(300000, settings.ChunkPayloadChars);
-            Assert.Equal(800, settings.ChunkIntervalMs);
-            Assert.Equal("Ctrl+Alt+V", settings.ReceiverHotkey);
-            Assert.True(settings.RestoreClipboardAfterPaste);
+            Assert.Equal(50, settings.MaxAutoPackMegabytes);
+            Assert.True(settings.ChunkingEnabled);
+            Assert.Equal(10, settings.ChunkThresholdMegabytes);
+            Assert.Equal(3 * 1024 * 1024, settings.ChunkPayloadChars);
+            Assert.True(settings.TextOnlyClipboardWrite, "text-only envelope write should be the default for channels that only forward text");
+            Assert.True(settings.AutoRestoreOnReceive, "receiver should restore native content on completion by default");
+            Assert.True(settings.RestoreNativeAfterSend, "sender should put the original screenshot/file back after the channel has read the envelope");
+            Assert.Equal(300, settings.ChunkIntervalMs);
+            Assert.Equal(3, settings.ReceiveRetentionDays);
             Assert.False(settings.AutoStart);
             Assert.False(settings.AllowExecutablePaste);
         }

@@ -390,6 +390,8 @@ namespace ClipboardBridge.QA
             string root = Fixtures.Unique("chunk-src");
             string folder = Path.Combine(root, "大文件 目录");
             Directory.CreateDirectory(folder);
+            // 随机字节经 zip + gzip 后仍接近原始大小；这里把随机字节转成 base64 文本，
+            // 使载荷不可压缩且确定性（相同输入 → 相同压缩长度），信封大小可稳定预测。
             f1 = Fixtures.Random(size, 41);
             f2 = Fixtures.Random(size + 1000, 42);
             note = Fixtures.Utf8("分块测试");
@@ -399,16 +401,19 @@ namespace ClipboardBridge.QA
             return folder;
         }
 
-        public static void ChunkedSendOrderAssemblyAndSingleBubble()
+        public static void ChunkedSendWritesAllPartsOnceInOrder()
         {
             using (var h = new SenderHarness())
             {
                 byte[] f1, f2, note;
-                string folder = MakeChunkFixture(out f1, out f2, out note, 26000);
+                // 6 MB 随机数据：zip+gzip 后信封约 8 MB，按每块 3 MB 会拆成 3 块（非末块恰好 3 MB）。
+                string folder = MakeChunkFixture(out f1, out f2, out note, 3 * 1024 * 1024);
                 h.Settings.ChunkingEnabled = true;
-                h.Settings.ChunkPayloadChars = 10000;
-                h.Settings.ChunkIntervalMs = 200;
                 h.Settings.MaxAutoPackMegabytes = 10;
+                h.Settings.ChunkThresholdMegabytes = 1;
+                h.Settings.ChunkPayloadChars = 3 * 1024 * 1024;
+                h.Settings.ChunkIntervalMs = 200;
+                h.Settings.TextOnlyClipboardWrite = false; // 兼容模式关闭时每块都保留原始 FileDrop
 
                 uint sequence = h.Clip.SetExternalFiles(folder);
                 h.Handle();
@@ -418,18 +423,23 @@ namespace ClipboardBridge.QA
                 Check.Equal(1, h.Balloons.Count, "开头应只有一次气泡");
                 Check.Contains("分块发送 1/", h.Balloons[0].Text, "开头气泡应提示分块发送 1/N");
                 Check.Contains("已打包", h.Balloons[0].Text, "开头气泡应包含已打包信息");
+                Check.False(h.Balloons[0].Text.Contains("轮"), "不再标注轮数（实际：" + h.Balloons[0].Text + "）");
                 EnvelopePart first = EnvelopeTools.ParsePart(h.Clip.TextSnapshot);
                 Check.Equal(1, first.Index, "第 1 次写入应为 P=1");
                 Check.True(first.Total > 1, "测试夹具应被分成多块（实际 N=" + first.Total + "）");
-                Check.True(first.Data.Length <= 10000, "第 1 块 D 不应超过 10000 字符");
+                Check.True(first.Data.Length <= 3 * 1024 * 1024, "第 1 块 D 不应超过 3 MB 字符");
                 Check.True(h.Clip.HasFileDropList, "第 1 块仍应保留 FileDrop");
                 Check.Equal(h.Clip.Sequence, h.Access.LastOwnSequence, "第 1 块写入后应更新 LastOwnSequence");
+                Check.True(h.Status.Count > 0 && h.Status[0] != null && h.Status[0].Contains("1/" + first.Total), "托盘状态应显示 1/N（实际：" + (h.Status.Count > 0 ? Convert.ToString(h.Status[0]) : "<空>") + "）");
 
                 Check.True(Pump.Until(() => !h.Engine.IsSending, 30000), "分块发送应在 30 秒内完成");
-                Check.Equal(1, h.Balloons.Count, "分块过程不应逐块刷屏气泡（仍只有开头一个）");
+                Check.Equal(2, h.Balloons.Count, "分块过程只有开头与完成两个气泡，不逐块刷屏");
+                Check.Contains("分块发送完成", h.Balloons[1].Text, "完成气泡应说明分块发送完成");
+                Check.False(h.Balloons[1].Text.Contains("轮"), "完成气泡不再说明轮数");
+                Check.Contains("重发上一个文件", h.Balloons[1].Text, "完成气泡应提示缺块时可重发");
 
                 int total = first.Total;
-                Check.Equal(total, h.Clip.WriteCount, "写入次数应等于总块数");
+                Check.Equal(total, h.Clip.WriteCount, "单遍发送：写入次数应等于总块数，不循环重发");
                 Check.True(total >= 2, "应至少 2 块");
 
                 var parts = new List<EnvelopePart>();
@@ -442,17 +452,25 @@ namespace ClipboardBridge.QA
                     Check.Equal(first.Id, part.Id, "Id 应一致");
                     Check.Equal(TransferKind.Files, part.Kind, "类型应一致");
                     Check.Equal("大文件 目录", part.Name, "Name 应一致");
-                    Check.True(part.Data.Length <= 10000, "每块 D 字符数不应超过 10000（实际 " + part.Data.Length + "）");
+                    Check.True(part.Data.Length <= 3 * 1024 * 1024, "每块 D 字符数不应超过 3 MB（实际 " + part.Data.Length + "）");
                     Check.SequenceEqual(new[] { folder }, record.FilePaths, "每块写入都应保留原始 FileDrop");
                     Check.True(record.HasFileDrop, "每块写入都应含 FileDrop 格式");
                     parts.Add(part);
                 }
 
+                // 全部发完 1.5 秒内（纯文本还原窗口之前）不应循环重发第 1 块。
+                Pump.For(1500);
+                Check.Equal(total, h.Clip.WriteCount, "发送完成后不应自动再发一轮");
+
                 Check.Equal(h.Clip.Sequence, h.Access.LastOwnSequence, "全部完成后 LastOwnSequence 应为最后一块的序列号");
                 for (int i = 0; i < parts.Count - 1; i++)
                 {
-                    Check.Equal(10000, parts[i].Data.Length, "非末块的 D 应恰好为 10000 字符");
+                    Check.Equal(3 * 1024 * 1024, parts[i].Data.Length, "非末块的 D 应恰好为 3 MB 字符");
                 }
+
+                Check.True(h.Engine.HasLastJob, "完成后应保留可重发的上次发送");
+                Check.Equal("大文件 目录", h.Engine.LastJobName, "上次发送名称应一致");
+                Check.Null(h.Status[h.Status.Count - 1], "完成后托盘状态应复位");
 
                 TransferPackage package = EnvelopeTools.Assemble(h.Clip.Writes.Select(w => w.Text), out AssemblyResult last);
                 Check.True(last.Complete, "拼起来的各块应能组装完成");
@@ -465,36 +483,110 @@ namespace ClipboardBridge.QA
             }
         }
 
-        public static void ChunkedSendStopsOnExternalCopy()
+        /// <summary>分块阈值：信封不超过阈值时整份一次写入，超过才分块。</summary>
+        public static void ChunkThresholdDecidesWhetherToSplit()
         {
             using (var h = new SenderHarness())
             {
                 byte[] f1, f2, note;
-                string folder = MakeChunkFixture(out f1, out f2, out note, 40000);
+                string folder = MakeChunkFixture(out f1, out f2, out note, 26000);
                 h.Settings.ChunkingEnabled = true;
-                h.Settings.ChunkPayloadChars = 10000;
                 h.Settings.ChunkIntervalMs = 200;
+                // 阈值设为上限：信封约 72 KB 未超过 100 MB → 单块写完（即使每块只有 3 MB）。
+                h.Settings.ChunkThresholdMegabytes = 100;
+                h.Settings.ChunkPayloadChars = 3 * 1024 * 1024;
+                h.Settings.TextOnlyClipboardWrite = false;
+
+                h.Clip.SetExternalFiles(folder);
+                h.Handle();
+                Check.False(h.Engine.IsSending, "未超过阈值时应单块一次写完");
+                Check.Equal(1, h.Clip.WriteCount, "未超过阈值只写一次");
+                EnvelopePart single = EnvelopeTools.ParsePart(h.Clip.TextSnapshot);
+                Check.Equal(1, single.Total, "未超过阈值应为 N=1");
+                Check.True(single.Data.Length > 30000, "单块信封的 D 应保持整份（未分块）");
+                Pump.For(600);
+                Check.Equal(1, h.Clip.WriteCount, "单块信封写完后不应再被定时器重写");
+                Check.Equal(single.Id, EnvelopeTools.ParsePart(h.Clip.TextSnapshot).Id, "单块信封内容不应变化（定时器不应误发）");
+
+                // 阈值 1 MB：4 MB 随机数据（zip+gzip 后约 4 MB base64）→ 超过阈值必须分块。
+                h.Balloons.Clear();
+                h.Clip.ResetWrites();
+                h.Settings.ChunkThresholdMegabytes = 1;
+                byte[] big = Fixtures.Random(4 * 1024 * 1024, 29);
+                string bigFile = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(folder)), "大文件-阈值.bin");
+                Fixtures.Write(bigFile, big);
+                h.Settings.MaxAutoPackMegabytes = 10;
+                h.Settings.TextOnlyClipboardWrite = true;
+                h.Clip.SetExternalFiles(bigFile);
+                h.Handle();
+                EnvelopePart first = EnvelopeTools.ParsePart(h.Clip.TextSnapshot);
+                Check.True(first.Total > 1, "超过阈值应分块（实际 N=" + first.Total + "）");
+                Check.True(h.Engine.IsSending, "超过阈值应进入分块发送");
+                Check.True(Pump.Until(() => !h.Engine.IsSending, 120000), "分块发送应在时限内完成");
+                Check.Equal(first.Total, h.Clip.WriteCount, "单遍写完 N 块");
+                Check.False(h.Clip.HasFileDropList, "默认纯文本写入模式下分块后还原本地文件");
+            }
+        }
+        /// <summary>分块期间用户又复制了别的内容：立即中断并提示，不覆盖用户内容；保留为上次发送可重发。</summary>
+        public static void ChunkedSendAbortsOnExternalCopyThenResumes()
+        {
+            using (var h = new SenderHarness())
+            {
+                byte[] f1, f2, note;
+                // 6 MB 随机数据 → 信封约 8 MB → 按每块 3 MB 拆成 3 块，间隔 200 ms，足够在中途插入外部复制。
+                string folder = MakeChunkFixture(out f1, out f2, out note, 3 * 1024 * 1024);
+                h.Settings.ChunkingEnabled = true;
+                h.Settings.MaxAutoPackMegabytes = 10;
+                h.Settings.ChunkThresholdMegabytes = 1;
+                h.Settings.ChunkPayloadChars = 3 * 1024 * 1024;
+                h.Settings.ChunkIntervalMs = 200;
+                h.Settings.TextOnlyClipboardWrite = false;
 
                 h.Clip.SetExternalFiles(folder);
                 h.Handle();
                 Check.True(h.Engine.IsSending, "应进入分块发送状态");
                 Check.True(Pump.Until(() => h.Clip.WriteCount >= 2, 4000), "至少应发出第 2 块");
+                EnvelopePart first = EnvelopeTools.ParsePart(h.Clip.Writes[0].Text);
+                Check.True(first.Total >= 3, "夹具应至少分成 3 块（实际 N=" + first.Total + "）");
 
-                uint lastOwnBefore = h.Access.LastOwnSequence;
                 int writesBefore = h.Clip.WriteCount;
-                uint externalSequence = h.Clip.SetExternalText("外部新内容，不应被覆盖");
+                uint externalSequence = h.Clip.SetExternalText("外部新内容，中断后不应被覆盖");
+                h.Engine.NotifyExternalCopy();
 
-                Check.True(Pump.Until(() => !h.Engine.IsSending, 3000), "检测到外部复制后应在下一 tick 终止分块");
-                Check.Equal(writesBefore, h.Clip.WriteCount, "外部复制之后不应再写入任何分块");
-                Check.Equal("外部新内容，不应被覆盖", h.Clip.TextSnapshot, "外部新内容不应被覆盖");
-                Check.False(h.Clip.HasFileDropList, "外部复制后不应残留分块发送的 FileDrop");
-                Check.Equal(externalSequence, h.Clip.Sequence, "外部内容序列号应保持不变");
-                Check.Equal(lastOwnBefore, h.Access.LastOwnSequence, "终止分块不应更新 LastOwnSequence");
-                Check.Equal(1, h.Balloons.Count, "外部终止不应额外气泡（仅开头一个）");
+                Check.False(h.Engine.IsSending, "检测到外部复制应立即中断分块发送");
+                Pump.For(600);
+                Check.Equal(writesBefore, h.Clip.WriteCount, "中断后不应再写入任何分块");
+                Check.Equal("外部新内容，中断后不应被覆盖", h.Clip.TextSnapshot, "用户的新内容不应被覆盖");
+                Check.Equal(externalSequence, h.Clip.Sequence, "用户的新内容序列号应保持不变");
+                Check.Equal(2, h.Balloons.Count, "应有开头气泡 + 中断气泡");
+                Check.Contains("发送已中断", h.Balloons[1].Text, "中断气泡应说明发送已中断");
+                Check.Contains("检测到新的复制", h.Balloons[1].Text, "中断气泡应说明检测到新的复制");
+                Check.Contains("已发 " + writesBefore + "/" + first.Total, h.Balloons[1].Text, "中断气泡应显示已发块数");
+                Check.Contains("重发上一个文件", h.Balloons[1].Text, "中断气泡应提示可重发");
+                Check.True(h.Engine.HasLastJob && h.Engine.LastJobName == "大文件 目录", "被中断的任务应保留为上次发送以便重发");
+                Check.Null(h.Status[h.Status.Count - 1], "中断后托盘状态应复位");
 
-                Pump.For(700);
-                Check.Equal(writesBefore, h.Clip.WriteCount, "等待超过块间隔后也不应继续写入");
-                Check.Equal("外部新内容，不应被覆盖", h.Clip.TextSnapshot, "外部内容应一直保持");
+                // 定时器自检路径：不调用 NotifyExternalCopy，只改序列号，下一次 tick 也应中断。
+                h.Balloons.Clear();
+                h.Clip.ResetWrites();
+                h.Clip.SetExternalFiles(folder);
+                h.Handle();
+                Check.True(Pump.Until(() => h.Clip.WriteCount >= 1, 4000), "重新发送应发出第 1 块");
+                int w2 = h.Clip.WriteCount;
+                h.Clip.SetExternalText("又一个新的复制");
+                Check.True(Pump.Until(() => !h.Engine.IsSending, 4000), "定时器发现序列号变化后应中断");
+                Pump.For(400);
+                Check.Equal(w2, h.Clip.WriteCount, "中断后不应再写分块");
+                Check.Equal("又一个新的复制", h.Clip.TextSnapshot, "用户内容不应被覆盖");
+                Check.Contains("发送已中断", h.Balloons[h.Balloons.Count - 1].Text, "应有中断气泡");
+
+                // 手动重发：整组再写一遍并最终完成。
+                h.Balloons.Clear();
+                Check.True(h.Engine.ResendLast(), "中断后的任务应可重发");
+                Check.True(Pump.Until(() => !h.Engine.IsSending, 30000), "重发应能完成");
+                EnvelopePart last = EnvelopeTools.ParsePart(h.Clip.TextSnapshot);
+                Check.Equal(last.Total, last.Index, "重发最后一块应为 P=N");
+                Check.Contains("分块发送完成", h.Balloons[h.Balloons.Count - 1].Text, "重发完成应有完成气泡");
             }
         }
 
@@ -503,16 +595,20 @@ namespace ClipboardBridge.QA
             using (var h = new SenderHarness())
             {
                 byte[] f1, f2, note;
-                string folder = MakeChunkFixture(out f1, out f2, out note, 40000);
+                string folder = MakeChunkFixture(out f1, out f2, out note, 3 * 1024 * 1024);
                 h.Settings.ChunkingEnabled = true;
-                h.Settings.ChunkPayloadChars = 10000;
+                h.Settings.MaxAutoPackMegabytes = 10;
+                h.Settings.ChunkThresholdMegabytes = 1;
+                h.Settings.ChunkPayloadChars = 3 * 1024 * 1024;
                 h.Settings.ChunkIntervalMs = 200;
+                h.Settings.TextOnlyClipboardWrite = false;
 
                 h.Clip.SetExternalFiles(folder);
                 h.Handle();
                 Check.True(Pump.Until(() => h.Clip.WriteCount >= 2, 4000), "至少应发出第 2 块");
 
                 int writesBefore = h.Clip.WriteCount;
+                int balloonsBefore = h.Balloons.Count;
                 uint lastOwn = h.Access.LastOwnSequence;
                 h.Engine.Cancel();
 
@@ -520,19 +616,21 @@ namespace ClipboardBridge.QA
                 Pump.For(700);
                 Check.Equal(writesBefore, h.Clip.WriteCount, "Cancel 后不应再写入任何分块");
                 Check.Equal(lastOwn, h.Access.LastOwnSequence, "Cancel 不应更新 LastOwnSequence");
-                Check.Equal(1, h.Balloons.Count, "Cancel 不应新增气泡");
+                Check.Equal(balloonsBefore, h.Balloons.Count, "Cancel 不应新增气泡");
             }
         }
-
         public static void ChunkWriteFailureStopsAndReports()
         {
             using (var h = new SenderHarness())
             {
                 byte[] f1, f2, note;
-                string folder = MakeChunkFixture(out f1, out f2, out note, 40000);
+                string folder = MakeChunkFixture(out f1, out f2, out note, 420000);
                 h.Settings.ChunkingEnabled = true;
-                h.Settings.ChunkPayloadChars = 10000;
+                h.Settings.MaxAutoPackMegabytes = 10;
+                h.Settings.ChunkThresholdMegabytes = 1;
+                h.Settings.ChunkPayloadChars = 3 * 1024 * 1024;
                 h.Settings.ChunkIntervalMs = 200;
+                h.Settings.TextOnlyClipboardWrite = false;
 
                 h.Clip.SetExternalFiles(folder);
                 h.Handle();
@@ -545,12 +643,199 @@ namespace ClipboardBridge.QA
                 Check.Equal(2, h.Balloons.Count, "应有开头气泡 + 写入失败气泡");
                 Check.Contains("分块发送失败", h.Balloons[h.Balloons.Count - 1].Text, "失败气泡应说明分块发送失败");
                 Check.Contains("已停止", h.Balloons[h.Balloons.Count - 1].Text, "失败气泡应说明已停止");
+                Check.Contains("第 2/", h.Balloons[h.Balloons.Count - 1].Text, "失败气泡应指出卡在哪一块");
+                Check.False(h.Engine.HasLastJob, "写入失败的任务不保留为可重发");
                 h.Clip.ThrowOnWrite = false;
             }
         }
+        public static void QueueRunsJobsBackToBack()
+        {
+            using (var h = new SenderHarness())
+            {
+                byte[] f1, f2, note;
+                string folder = MakeChunkFixture(out f1, out f2, out note, 3 * 1024 * 1024);
+                h.Settings.ChunkingEnabled = true;
+                h.Settings.MaxAutoPackMegabytes = 10;
+                h.Settings.ChunkThresholdMegabytes = 1;
+                h.Settings.ChunkPayloadChars = 3 * 1024 * 1024;
+                h.Settings.ChunkIntervalMs = 200;
+                h.Settings.TextOnlyClipboardWrite = false;
 
+                h.Clip.SetExternalFiles(folder);
+                h.Handle();
+                Check.True(Pump.Until(() => h.Clip.WriteCount >= 2, 4000), "至少应发出第 2 块");
+                EnvelopePart first = EnvelopeTools.ParsePart(h.Clip.Writes[0].Text);
+                Check.True(first.Total >= 3, "夹具应至少分成 3 块（实际 N=" + first.Total + "）");
+                int writesBeforeSmall = h.Clip.WriteCount;
+
+                // 分块发送期间又复制了一个小文件：按语义当前分块任务中断并提示，小文件随后照常打包发送（不覆盖用户新内容）。
+                string smallPath = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(folder)), "小文件.txt");
+                Fixtures.Write(smallPath, Fixtures.Utf8("排队的小文件"));
+                h.Clip.SetExternalFiles(smallPath);
+                h.Engine.NotifyExternalCopy();
+
+                Check.False(h.Engine.IsSending, "中断后不应再有分块任务在发送");
+                Check.True(h.Balloons.Any(b => b.Text.Contains("发送已中断")), "应提示分块发送已中断（实际：" + string.Join(" | ", h.Balloons.Select(b => b.Text)) + "）");
+                Check.True(h.Engine.HasLastJob && h.Engine.LastJobName == "大文件 目录", "被中断的大文件应保留为上次发送");
+
+                // 接收新内容：纯文本的新文件进入并立即单块发送。
+                h.Balloons.Clear();
+                h.Handle();
+                Check.False(h.Engine.IsSending, "小文件应单块发送完成");
+                Check.Equal(writesBeforeSmall + 1, h.Clip.WriteCount, "中断后只应多写小文件 1 块");
+                EnvelopePart lastPart = EnvelopeTools.ParsePart(h.Clip.Writes[h.Clip.WriteCount - 1].Text);
+                Check.Equal(1, lastPart.Index, "小文件应为单块 P=1");
+                Check.Equal(1, lastPart.Total, "小文件应为单块 N=1");
+                Check.Equal("小文件.txt", lastPart.Name, "小文件名称应一致");
+                Check.True(h.Engine.HasLastJob, "小文件完成后应保留为上次发送");
+                Check.Equal("小文件.txt", h.Engine.LastJobName, "上次发送应为小文件");
+            }
+        }
+        public static void TextOnlyWriteOmitsFileDrop()
+        {
+            using (var h = new SenderHarness())
+            {
+                // TextOnlyClipboardWrite=true（产品默认）：只写纯文本信封，不附带 FileDrop/位图（兼容只转发文本的通道）。
+                byte[] f1, f2, note;
+                string folder = MakeChunkFixture(out f1, out f2, out note, 420000);
+                h.Settings.ChunkingEnabled = true;
+                h.Settings.MaxAutoPackMegabytes = 10;
+                h.Settings.ChunkThresholdMegabytes = 1;
+                h.Settings.ChunkPayloadChars = 3 * 1024 * 1024;
+                h.Settings.ChunkIntervalMs = 200;
+                h.Settings.TextOnlyClipboardWrite = true;
+                Check.True(new AppSettings().TextOnlyClipboardWrite, "产品默认应为纯文本写入模式");
+
+                h.Clip.SetExternalFiles(folder);
+                h.Handle();
+                Check.True(Pump.Until(() => !h.Engine.IsSending, 30000), "分块发送应完成");
+                Check.True(h.Clip.WriteCount >= 2, "夹具应分成多块");
+                foreach (ClipboardWriteRecord record in h.Clip.Writes)
+                {
+                    Check.False(record.HasFileDrop, "纯文本模式不应附带 FileDrop");
+                    Check.True(record.FilePaths == null || record.FilePaths.Length == 0, "纯文本模式不应残留文件路径");
+                    EnvelopePart part = EnvelopeTools.ParsePart(record.Text);
+                    Check.True(part.Data.Length > 0, "每块都应有数据");
+                }
+
+                int writesAfterChunks = h.Clip.WriteCount;
+                Check.False(h.Clip.HasFileDropList, "分块写入期间剪贴板不应有 FileDrop");
+                // 全部发完约 1.5 秒后：把原始文件写回剪贴板（本机 Ctrl+V 仍是原生文件）。
+                Check.True(Pump.Until(() => h.Clip.HasFileDropList, 5000), "发送完成后应还原本地剪贴板内容");
+                Check.Equal(writesAfterChunks + 1, h.Clip.WriteCount, "还原只应额外写一次");
+                Check.True(h.Clip.Writes[h.Clip.WriteCount - 1].HasFileDrop, "还原写入应含 FileDrop");
+                Check.SequenceEqual(new[] { folder }, h.Clip.FilePathsSnapshot, "还原的 FileDrop 应为原始路径");
+                Check.Equal(h.Clip.Sequence, h.Access.LastOwnSequence, "还原写入应记录为自有序列号");
+
+                // 图片同样只写文本信封。
+                using (Bitmap image = Images.Opaque(64, 64))
+                {
+                    h.Balloons.Clear();
+                    Pump.For(2000); // 等上一轮的原文件还原完成，避免干扰计数
+                    h.Clip.ResetWrites();
+                    h.Clip.SetExternalImage(image);
+                    h.Handle();
+                    Check.True(Pump.Until(() => !h.Engine.IsSending, 30000), "图片发送应完成");
+                    ClipboardWriteRecord last = h.Clip.Writes[h.Clip.WriteCount - 1];
+                    Check.False(last.HasFileDrop, "纯文本模式写图片信封也不应附带 FileDrop/位图");
+                    Check.Equal(TransferKind.Image, EnvelopeTools.ParsePart(last.Text).Kind, "图片信封类型应为 Image");
+                    // 单块信封同样在约 1.5 秒后还原原始位图。
+                    Check.True(Pump.Until(() => h.Clip.HasImage, 5000), "单块图片信封发送完成后应还原本地位图");
+                }
+            }
+        }
+
+        public static void ResendLastReplaysCarousel()
+        {
+            using (var h = new SenderHarness())
+            {
+                byte[] f1, f2, note;
+                string folder = MakeChunkFixture(out f1, out f2, out note, 420000);
+                h.Settings.ChunkingEnabled = true;
+                h.Settings.MaxAutoPackMegabytes = 10;
+                h.Settings.ChunkThresholdMegabytes = 1;
+                h.Settings.ChunkPayloadChars = 3 * 1024 * 1024;
+                h.Settings.ChunkIntervalMs = 200;
+                h.Settings.TextOnlyClipboardWrite = false;
+
+                h.Clip.SetExternalFiles(folder);
+                h.Handle();
+                Check.True(Pump.Until(() => !h.Engine.IsSending, 30000), "首次分块发送应完成");
+                int firstRun = h.Clip.WriteCount;
+                int total = EnvelopeTools.ParsePart(h.Clip.Writes[0].Text).Total;
+                Check.True(h.Engine.HasLastJob && h.Engine.LastJobName == "大文件 目录", "完成后应保留上次发送");
+
+                Check.True(h.Engine.ResendLast(), "有上次发送时应可重发");
+                Check.True(h.Engine.IsSending, "重发应进入发送状态");
+                Check.True(h.Balloons.Any(b => b.Text.Contains("重新发送")), "重发应有气泡（实际：" + string.Join(" | ", h.Balloons.Select(b => b.Text)) + "）");
+                Check.Equal(firstRun + 1, h.Clip.WriteCount, "重发应立即写入第 1 块");
+
+                Check.True(Pump.Until(() => !h.Engine.IsSending, 30000), "重发应在 30 秒内完成");
+                Check.Equal(firstRun * 2, h.Clip.WriteCount, "重发应再写一遍全部分块");
+                EnvelopePart lastPart = EnvelopeTools.ParsePart(h.Clip.Writes[h.Clip.WriteCount - 1].Text);
+                Check.Equal(total, lastPart.Index, "重发最后一块应为 P=N");
+
+                h.Settings.Mode = BridgeModes.Receiver;
+                Check.False(h.Engine.ResendLast(), "接收端模式下不应重发");
+            }
+        }
+        public static void TextOnlyRestoresNativeAfterSend()
+        {
+            using (var h = new SenderHarness())
+            {
+                string file = Path.Combine(Fixtures.Unique("restore-send"), "还原.txt");
+                Fixtures.Write(file, Fixtures.Utf8("还原内容"));
+                h.Settings.TextOnlyClipboardWrite = true;
+                h.Settings.RestoreNativeAfterSend = true;
+                h.Settings.ChunkingEnabled = false;
+
+                h.Clip.SetExternalFiles(file);
+                h.Handle();
+                Check.Equal(1, h.Clip.WriteCount, "先写一次纯文本信封");
+                Check.False(h.Clip.HasFileDropList, "纯文本信封写入时不附带 FileDrop");
+                Check.True(h.Clip.TextSnapshot != null && EnvelopeCodec.LooksLikeEnvelope(h.Clip.TextSnapshot), "剪贴板先是信封文本");
+
+                Check.True(Pump.Until(() => h.Clip.HasFileDropList, 5000), "约 1.5 秒后应把原始文件写回剪贴板");
+                Check.Equal(2, h.Clip.WriteCount, "还原只写一次");
+                Check.SequenceEqual(new[] { file }, h.Clip.FilePathsSnapshot, "FileDrop 应为原始文件路径");
+                Check.Null(h.Clip.TextSnapshot, "还原后剪贴板不应再带信封文本");
+                Check.Equal(h.Clip.Sequence, h.Access.LastOwnSequence, "还原写入应记为自有序列号");
+
+                // 还原前用户又复制了别的内容：不能覆盖。
+                h.Clip.ResetWrites();
+                h.Balloons.Clear();
+                h.Clip.SetExternalFiles(file);
+                h.Handle();
+                Check.Equal(1, h.Clip.WriteCount, "再次写入纯文本信封");
+                h.Clip.SetExternalText("用户的新内容");
+                Pump.For(2200);
+                Check.Equal("用户的新内容", h.Clip.TextSnapshot, "用户的新内容不应被还原覆盖");
+                Check.Equal(1, h.Clip.WriteCount, "序列号变化后不应再写剪贴板");
+
+                // 关闭“发送后还原”：不写回。
+                h.Clip.ResetWrites();
+                h.Settings.RestoreNativeAfterSend = false;
+                h.Clip.SetExternalFiles(file);
+                h.Handle();
+                Check.Equal(1, h.Clip.WriteCount, "关闭还原时只写信封");
+                Pump.For(2200);
+                Check.Equal(1, h.Clip.WriteCount, "关闭还原后不应再写剪贴板");
+                Check.False(h.Clip.HasFileDropList, "关闭还原后剪贴板不应出现 FileDrop");
+
+                // 非纯文本兼容模式：原格式随信封一起写入，不需要额外还原。
+                h.Clip.ResetWrites();
+                h.Settings.RestoreNativeAfterSend = true;
+                h.Settings.TextOnlyClipboardWrite = false;
+                h.Clip.SetExternalFiles(file);
+                h.Handle();
+                Check.Equal(1, h.Clip.WriteCount, "兼容模式写一次即可");
+                Check.True(h.Clip.HasFileDropList, "兼容模式信封自带 FileDrop");
+                Pump.For(2200);
+                Check.Equal(1, h.Clip.WriteCount, "兼容模式不应再次还原");
+            }
+        }
         // ------------------------------------------------------------------
-        // 6. 模式与边界
+        // 模式与边界
         // ------------------------------------------------------------------
         public static void ReceiverModeIgnoresClipboardCompletely()
         {
@@ -695,6 +980,5 @@ namespace ClipboardBridge.QA
                 Check.Equal(0u, h.Access.LastOwnSequence, "放弃写入不应更新 LastOwnSequence");
                 Check.Equal(0, h.Balloons.Count, "放弃写入不应气泡（不是失败）");
             }
-        }
-    }
+        }    }
 }

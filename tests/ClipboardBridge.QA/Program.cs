@@ -50,30 +50,33 @@ namespace ClipboardBridge.QA
                 runner.Run("Sender.DisabledTypesAndPlainTextAreNeverRewritten", SenderTests.DisabledTypesAndPlainTextAreNeverRewritten);
                 runner.Run("Sender.RichContentSkipsImageWithBalloon", SenderTests.RichContentSkipsImageWithBalloon);
                 runner.Run("Sender.SizeLimitsSkipWithBalloon", SenderTests.SizeLimitsSkipWithBalloon);
-                runner.Run("Sender.ChunkedSendOrderAssemblyAndSingleBubble", SenderTests.ChunkedSendOrderAssemblyAndSingleBubble);
-                runner.Run("Sender.ChunkedSendStopsOnExternalCopy", SenderTests.ChunkedSendStopsOnExternalCopy);
+                runner.Run("Sender.ChunkedSendWritesAllPartsOnceInOrder", SenderTests.ChunkedSendWritesAllPartsOnceInOrder);
+                runner.Run("Sender.ChunkThresholdDecidesWhetherToSplit", SenderTests.ChunkThresholdDecidesWhetherToSplit);
+                runner.Run("Sender.ChunkedSendAbortsOnExternalCopyThenResumes", SenderTests.ChunkedSendAbortsOnExternalCopyThenResumes);
                 runner.Run("Sender.ChunkedSendCancelStopsImmediately", SenderTests.ChunkedSendCancelStopsImmediately);
                 runner.Run("Sender.ChunkWriteFailureStopsAndReports", SenderTests.ChunkWriteFailureStopsAndReports);
+                runner.Run("Sender.QueueRunsJobsBackToBack", SenderTests.QueueRunsJobsBackToBack);
+                runner.Run("Sender.TextOnlyWriteOmitsFileDrop", SenderTests.TextOnlyWriteOmitsFileDrop);
+                runner.Run("Sender.TextOnlyRestoresNativeAfterSend", SenderTests.TextOnlyRestoresNativeAfterSend);
+                runner.Run("Sender.ResendLastReplaysCarousel", SenderTests.ResendLastReplaysCarousel);
                 runner.Run("Sender.ReceiverModeIgnoresClipboardCompletely", SenderTests.ReceiverModeIgnoresClipboardCompletely);
                 runner.Run("Sender.EdgeCasesAndReadPhaseExceptions", SenderTests.EdgeCasesAndReadPhaseExceptions);
                 runner.Run("Sender.WriteFailureIsReportedNotThrown", SenderTests.WriteFailureIsReportedNotThrown);
                 runner.Run("Sender.ReadPhaseThenSequenceChangedAbortsWrite", SenderTests.ReadPhaseThenSequenceChangedAbortsWrite);
 
-                // ---------------- 接收端（假剪贴板 + 假输入 + ReceiverEngine） ----------------
+                // ---------------- 接收端（假剪贴板 + ReceiverEngine） ----------------
                 runner.Run("Receiver.FilesMultiChunkOutOfOrderDuplicateMissing", ReceiverTests.FilesMultiChunkOutOfOrderDuplicateMissing);
                 runner.Run("Receiver.SinglePartEnvelopeCompletesImmediately", ReceiverTests.SinglePartEnvelopeCompletesImmediately);
                 runner.Run("Receiver.ImageNamesAreSanitizedAndPasteRestores", ReceiverTests.ImageNamesAreSanitizedAndPasteRestores);
-                runner.Run("Receiver.TextEnvelopeUtf8PasteAndRestore", ReceiverTests.TextEnvelopeUtf8PasteAndRestore);
-                runner.Run("Receiver.ExecutablePackagesAreNotAutoPastedByDefault", ReceiverTests.ExecutablePackagesAreNotAutoPastedByDefault);
+                runner.Run("Receiver.TextEnvelopeUtf8AndInvalidUtf8", ReceiverTests.TextEnvelopeUtf8AndInvalidUtf8);
+                runner.Run("Receiver.ExecutablePackagesAreNotAutoRestoredByDefault", ReceiverTests.ExecutablePackagesAreNotAutoRestoredByDefault);
                 runner.Run("Receiver.RiskyNamesWithTrailingDotOrSpace", ReceiverTests.RiskyNamesWithTrailingDotOrSpace);
-                runner.Run("Receiver.InjectionWaitsWhileModifiersHeldThenTimesOut", ReceiverTests.InjectionWaitsWhileModifiersHeldThenTimesOut);
-                runner.Run("Receiver.InjectionTimesOutEvenIfReleasedDuringUiStall", ReceiverTests.InjectionTimesOutEvenIfModifiersReleasedDuringUiStall);
-                runner.Run("Receiver.InjectionHappensAfterModifiersReleased", ReceiverTests.InjectionHappensAfterModifiersReleased);
-                runner.Run("Receiver.InjectionCancelledWhenForegroundChanges", ReceiverTests.InjectionCancelledWhenForegroundChanges);
-                runner.Run("Receiver.SendCtrlVFailureKeepsNativeClipboard", ReceiverTests.SendCtrlVFailureKeepsNativeClipboard);
                 runner.Run("Receiver.PasteWithoutReceiptAndLatestSelection", ReceiverTests.PasteWithoutReceiptAndLatestSelection);
                 runner.Run("Receiver.SenderModeIgnoresPasteLatest", ReceiverTests.SenderModeIgnoresPasteLatest);
                 runner.Run("Receiver.CorruptAndNonEnvelopeTextIsHandledSafely", ReceiverTests.CorruptAndNonEnvelopeTextIsHandledSafely);
+                runner.Run("Receiver.ReceiveProgressPopupAndStallWarning", ReceiverTests.ReceiveProgressPopupAndStallWarning);
+                runner.Run("Receiver.AutoRestoreOnReceiveWritesNativeContent", ReceiverTests.AutoRestoreOnReceiveWritesNativeContent);
+                runner.Run("Receiver.AutoRestoreRespectsExecutableGuardAndSetting", ReceiverTests.AutoRestoreRespectsExecutableGuardAndSetting);
                 runner.Run("Receiver.CleanupRemovesOnlyExpiredUnusedDirectories", ReceiverTests.CleanupRemovesOnlyExpiredUnusedDirectories);
 
                 // ---------------- Snipaste 兼容 ----------------
@@ -82,21 +85,21 @@ namespace ClipboardBridge.QA
                 runner.Run("Snipaste.PngOnlyClipboardIsPackedForBothCarriers", SnipasteCompatTests.PngOnlyClipboardIsPackedForBothCarriers);
                 runner.Run("Snipaste.PngOnlyRespectsRichSkipToggleAndCorruption", SnipasteCompatTests.PngOnlyRespectsRichSkipToggleAndCorruption);
                 runner.Run("Snipaste.PngOnlyEnvelopeRestoresImageAndPastesBitmap", SnipasteCompatTests.PngOnlyEnvelopeRestoresImageOnReceiverAndPastesBitmap);
-                runner.Run("Snipaste.DefaultHotkeyDoesNotUseF1F3", SnipasteCompatTests.DefaultHotkeyDoesNotUseSnipasteF1F3);
-                runner.Run("Snipaste.NoCtrlVInterceptionOrKeyboardHooks", SnipasteCompatTests.NoCtrlVInterceptionOrKeyboardHooks);
+                runner.Run("Snipaste.NoGlobalHotkeyOrInputInjectionInApp", SnipasteCompatTests.NoGlobalHotkeyOrInputInjectionInApp);
 
                 // ---------------- ApplicationContext 层 ----------------
                 runner.Run("Context.SettingsFileGeneratedAndConstructRepeatable", ContextTests.SettingsFileGeneratedAtStartupAndConstructIsRepeatable);
-                runner.Run("Context.StartupWithOccupiedHotkeyDegradesGracefully", ContextTests.StartupWithOccupiedHotkeyDegradesGracefully);
                 runner.Run("Context.SenderAutoPacksAndIgnoresOwnWrites", ContextTests.SenderAutoPacksOnNotificationAndIgnoresOwnWrites);
                 runner.Run("Context.SenderAbortsWhenSequenceChangesDuringPacking", ContextTests.SenderAbortsWhenSequenceChangesDuringPacking);
+            runner.Run("Context.ChunkedSendInterruptedByExternalCopy", ContextTests.ContextChunkedSendInterruptedByExternalCopy);
                 runner.Run("Context.SenderReadRetriesOnExternalException", ContextTests.SenderReadRetriesOnExternalException);
                 runner.Run("Context.ReceiverHandlesEnvelopeAndIgnoresOwnWrites", ContextTests.ReceiverHandlesEnvelopeAndIgnoresOwnWrites);
+                runner.Run("Context.ReceiverAutoRestoresClipboardOnCompletion", ContextTests.ReceiverAutoRestoresClipboardOnCompletion);
                 runner.Run("Context.ReceiverReadRetriesOnExternalException", ContextTests.ReceiverReadRetriesOnExternalException);
-                runner.Run("Context.ModeSwitchRegistersAndUnregistersHotkey", ContextTests.ModeSwitchRegistersAndUnregistersHotkey);
+                runner.Run("Context.ModeSwitchSavesAndUpdatesTray", ContextTests.ModeSwitchSavesAndUpdatesTray);
                 runner.Run("Context.ApplyingSettingsPersistsInSenderMode", ContextTests.ApplyingSettingsPersistsInSenderMode);
                 runner.Run("Context.PacksPngOnlySnipasteClipboard", ContextTests.ContextPacksPngOnlySnipasteClipboard);
-
+                runner.Run("SettingsForm.CardsFollowSelectedMode", SettingsFormTests.CardsFollowSelectedMode);
                 return runner.Summarize();
             }
             catch (Exception ex)

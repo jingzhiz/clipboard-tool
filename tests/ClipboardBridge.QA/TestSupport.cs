@@ -202,13 +202,16 @@ namespace ClipboardBridge.QA
         public readonly AppSettings Settings = new AppSettings { Mode = BridgeModes.Sender };
         public readonly List<BalloonRecord> Balloons = new List<BalloonRecord>();
         public readonly SenderEngine Engine;
+        public readonly List<string> Status = new List<string>();
 
-        public SenderHarness()
+        public SenderHarness(int externalCopyPauseMs = 5000)
         {
             Access = new ClipboardAccess(Clip);
+            // 多数发送端用例验证“信封 + 原生格式”的经典行为；纯文本兼容模式由 TextOnlyWriteOmitsFileDrop 单独覆盖。
+            Settings.TextOnlyClipboardWrite = false;
             BalloonCallback balloon = (text, icon, timeoutMs) =>
                 Balloons.Add(new BalloonRecord { Text = text, Icon = icon, TimeoutMs = timeoutMs });
-            Engine = new SenderEngine(Access, () => Settings, balloon);
+            Engine = new SenderEngine(Access, () => Settings, balloon, text => Status.Add(text));
         }
 
         public void Handle()
@@ -227,28 +230,24 @@ namespace ClipboardBridge.QA
     internal sealed class ReceiverHarness : IDisposable
     {
         public readonly FakeClipboardPlatform Clip = new FakeClipboardPlatform();
-        public readonly FakeInputPlatform Input = new FakeInputPlatform();
         public readonly ClipboardAccess Access;
         public readonly AppSettings Settings = new AppSettings { Mode = BridgeModes.Receiver };
         public readonly List<BalloonRecord> Balloons = new List<BalloonRecord>();
+        public readonly List<ReceiveProgressInfo> Progress = new List<ReceiveProgressInfo>();
         public readonly ReceiverEngine Engine;
-        public string HotkeyText = QaEnv.HotkeyText;
 
-        public ReceiverHarness(int pollMs = 10, int timeoutMs = 700, int restoreDelayMs = 100)
+        public ReceiverHarness(int stallWarnMs = 15000)
         {
             Access = new ClipboardAccess(Clip);
             BalloonCallback balloon = (text, icon, timeoutMs2) =>
                 Balloons.Add(new BalloonRecord { Text = text, Icon = icon, TimeoutMs = timeoutMs2 });
             Engine = new ReceiverEngine(
                 Access,
-                Input,
                 () => Settings,
                 balloon,
-                () => HotkeyText,
                 null,
-                pollMs,
-                timeoutMs,
-                restoreDelayMs);
+                info => Progress.Add(info),
+                stallWarnMs);
         }
 
         public BalloonRecord LastBalloon

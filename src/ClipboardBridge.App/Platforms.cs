@@ -108,38 +108,4 @@ namespace ClipboardBridge.App
         }
     }
 
-    /// <summary>
-    /// 模拟输入/前台窗口查询的可注入抽象。默认实现 <see cref="NativeInputPlatform"/> 包装
-    /// ClipboardBridge.Native.InputSimulator；测试可注入假实现以模拟“修饰键已松开/前台窗口未变/注入成功”。
-    /// </summary>
-    internal interface IInputPlatform
-    {
-        /// <summary>Ctrl/Alt/Shift/Win 是否有任一物理按住（对应 InputSimulator.AreModifiersDown）。</summary>
-        bool AreModifiersDown();
-
-        /// <summary>当前前台窗口句柄（对应 InputSimulator.GetForegroundWindow）。</summary>
-        IntPtr GetForegroundWindow();
-
-        /// <summary>注入 Ctrl+V；四个 SendInput 事件全部成功才返回 true（对应 InputSimulator.SendCtrlV）。</summary>
-        bool SendCtrlV();
-    }
-
-    /// <summary>IInputPlatform 的生产实现：包装 ClipboardBridge.Native.InputSimulator。</summary>
-    internal sealed class NativeInputPlatform : IInputPlatform
-    {
-        public bool AreModifiersDown()
-        {
-            return InputSimulator.AreModifiersDown();
-        }
-
-        public IntPtr GetForegroundWindow()
-        {
-            return InputSimulator.GetForegroundWindow();
-        }
-
-        public bool SendCtrlV()
-        {
-            return InputSimulator.SendCtrlV();
-        }
-    }
 }

@@ -23,9 +23,9 @@ namespace ClipboardBridge.QA
             return h.Engine.Latest;
         }
 
-        // ------------------------------------------------------------------
+
         // 7. 多块文件
-        // ------------------------------------------------------------------
+
         public static void FilesMultiChunkOutOfOrderDuplicateMissing()
         {
             using (var h = new ReceiverHarness())
@@ -58,7 +58,14 @@ namespace ClipboardBridge.QA
 
                 Check.False(h.Engine.HasCompleted, "缺块时不应产生 CompletedTransfer");
                 Check.Equal(0, h.Engine.RecentTransfers.Count, "缺块时不应有接收记录");
-                Check.Equal(0, h.Balloons.Count, "未完成与重复块不应气泡");
+                Check.Equal(0, h.Balloons.Count, "未完成时不应弹出完成气泡（进度通过进度小窗展示）");
+                Check.Equal(0, h.Clip.WriteCount, "未完成时不应写剪贴板");
+                ReceiveProgressInfo lastProgress = h.Progress.LastOrDefault(x => x != null);
+                Check.NotNull(lastProgress, "收到块后应推送接收进度");
+                Check.Equal(parts.Count - 1, lastProgress.ReceivedParts, "进度应显示已收 N-1 块（重复块忽略）");
+                Check.Equal(parts.Count, lastProgress.TotalParts, "进度应显示总块数");
+                Check.False(lastProgress.Stalled, "刚收到块不应标记停滞");
+                Check.True(lastProgress.MissingText.Contains("2"), "缺块应为第 2 块（实际：" + lastProgress.MissingText + "）");
                 Check.False(Directory.Exists(stage), "未完成时不应创建接收目录");
 
                 // 补上缺失块。
@@ -79,11 +86,16 @@ namespace ClipboardBridge.QA
                 Check.False(t.ContainsExecutable, "普通文件不应标记可执行");
                 Check.True((DateTime.UtcNow - t.CompletedAtUtc).TotalMinutes < 1, "CompletedAtUtc 应为刚刚（UTC）");
 
-                Check.Equal(1, h.Balloons.Count, "完成应只气泡一次");
-                Check.Contains("已收到", h.Balloons[0].Text, "完成气泡应提示已收到");
-                Check.Contains("资料 目录", h.Balloons[0].Text, "完成气泡应含名称");
-                Check.Contains("按 " + h.HotkeyText + " 粘贴", h.Balloons[0].Text, "完成气泡应含热键");
-                Check.Equal(ToolTipIcon.Info, h.Balloons[0].Icon, "完成气泡图标应为 Info");
+                Check.Equal(1, CountBalloons(h, "已收到"), "完成应只气泡一次");
+                Check.Contains("已收到", h.LastBalloon.Text, "完成气泡应提示已收到");
+                Check.Contains("资料 目录", h.LastBalloon.Text, "完成气泡应含名称");
+                Check.Contains("剪贴板已还原", h.LastBalloon.Text, "完成气泡应说明剪贴板已还原");
+                Check.Contains("直接 Ctrl+V", h.LastBalloon.Text, "完成气泡应提示直接 Ctrl+V");
+                Check.Equal(ToolTipIcon.Info, h.LastBalloon.Icon, "完成气泡图标应为 Info");
+                Check.True(h.Clip.HasFileDropList, "文件包完成即自动把 FileDrop 写回剪贴板");
+                Check.SequenceEqual(t.TopLevelPaths, h.Clip.FilePathsSnapshot, "FileDrop 应指向接收目录中的顶层文件/文件夹");
+                Check.Equal(h.Clip.Sequence, h.Access.LastOwnSequence, "自动还原写入应更新 LastOwnSequence");
+                Check.Null(h.Progress.Last(), "完成后进度回调应收到 null（收起小窗）");
 
                 Check.SequenceEqual(a, File.ReadAllBytes(Path.Combine(stage, "资料 目录", "子目录", "数据 一.bin")), "嵌套随机文件应正确落盘");
                 Check.SequenceEqual(b, File.ReadAllBytes(Path.Combine(stage, "资料 目录", "说明 文本.txt")), "嵌套 Unicode 文本应正确落盘");
@@ -97,10 +109,18 @@ namespace ClipboardBridge.QA
 
                 h.Engine.HandleEnvelopeText(parts[1]);
                 Check.Equal(1, h.Engine.RecentTransfers.Count, "重复完整信封不应新增接收记录");
-                Check.Equal(1, h.Balloons.Count, "重复完整信封不应新增气泡");
+                int receivedBalloons = CountBalloons(h, "已收到");
+                h.Engine.HandleEnvelopeText(parts[0]);
+                h.Engine.HandleEnvelopeText(parts[1]);
+                Check.Equal(receivedBalloons, CountBalloons(h, "已收到"), "重复块/重复完整信封不应新增完成气泡");
                 Check.Equal(id, h.Engine.Latest.Id, "Latest 应保持不变");
                 Check.Equal(mtime, File.GetLastWriteTimeUtc(Path.Combine(stage, "资料 目录", "说明 文本.txt")), "重复完整信封不应重写文件");
             }
+        }
+
+        private static int CountBalloons(ReceiverHarness h, string needle)
+        {
+            return h.Balloons.Count(b => b.Text != null && b.Text.Contains(needle));
         }
 
         public static void SinglePartEnvelopeCompletesImmediately()
@@ -122,9 +142,9 @@ namespace ClipboardBridge.QA
             }
         }
 
-        // ------------------------------------------------------------------
+
         // 8. 图片
-        // ------------------------------------------------------------------
+
         public static void ImageNamesAreSanitizedAndPasteRestores()
         {
             using (var h = new ReceiverHarness())
@@ -181,49 +201,42 @@ namespace ClipboardBridge.QA
 
                 Check.Equal(10, h.Engine.RecentTransfers.Count, "最近接收队列最多保留 10 个");
 
-                // 粘贴最近一张（默认恢复信封）：松键、前台稳定、注入成功。
-                h.Settings.RestoreClipboardAfterPaste = true;
-                h.Input.ModifiersDown = false;
-                h.Input.SendResult = true;
-                h.Input.Foreground = new IntPtr(0x7777);
-                h.Clip.SetExternalText(lastEnvelope);
-
-                h.Engine.PasteLatest();
-
-                Check.True(h.Clip.HasImage, "PasteLatest 应立即把图像放入剪贴板");
+                // 默认设置：每次完成即把原生图片写回剪贴板（最近一张），不留下信封文本。
                 Check.Null(h.Clip.TextSnapshot, "写入图像时不应同时留下信封文本");
+                Check.True(h.Clip.HasImage, "接收完成后剪贴板应是图像");
                 using (Bitmap pasted = h.Clip.ImageSnapshot())
                 {
-                    Check.Equal(12, pasted.Width, "粘贴到剪贴板的图像宽度应一致");
-                    Check.Equal(10, pasted.Height, "粘贴到剪贴板的图像高度应一致");
-                    Check.Equal(0, (int)pasted.GetPixel(11, 0).A, "粘贴图像应保留透明通道");
+                    Check.Equal(12, pasted.Width, "写回剪贴板的图像宽度应一致");
+                    Check.Equal(10, pasted.Height, "写回剪贴板的图像高度应一致");
+                    Check.Equal(0, (int)pasted.GetPixel(11, 0).A, "写回图像应保留透明通道");
                 }
 
-                Check.Equal(0, h.Input.SendCtrlVCalls, "PasteLatest 返回时不应已注入（需等待轮询）");
-                Check.True(Pump.Until(() => h.Input.SendCtrlVCalls >= 1, 1500), "松键且前台不变后应注入 Ctrl+V");
-                Check.Equal(1, h.Input.SendCtrlVCalls, "应只注入一次");
-                Check.True(Pump.Until(() => h.Clip.TextSnapshot == lastEnvelope, 1500), "注入后应在恢复延迟内恢复原信封文本");
-                Check.False(h.Clip.HasImage, "恢复后剪贴板应为纯文本信封（不含图像）");
-                Check.Equal(h.Clip.Sequence, h.Access.LastOwnSequence, "恢复后 LastOwnSequence 应更新为当前序列号");
-                Check.False(h.Balloons.Any(b => b.Text.Contains("请按 Ctrl+V") || b.Text.Contains("失败")), "正常路径不应弹手动粘贴/失败气泡");
+                Check.Equal(1, h.Clip.FilePathsSnapshot.Length, "图片应同时附带文件（供资源管理器/Word 等按文件粘贴）");
+                Check.Equal(10, h.Engine.RecentTransfers.Count, "最近接收队列最多保留 10 条（12 张图片只留最近 10 条）");
+                Check.Equal("_com1.log", h.Engine.Latest.Name, "Latest 应是最后完成的那一张图片");
 
-                // RestoreClipboardAfterPaste=false：注入后不恢复。
-                h.Settings.RestoreClipboardAfterPaste = false;
+                // 关闭自动写回后手动“粘贴最近接收”：把图像写入剪贴板。
+                h.Settings.AutoRestoreOnReceive = false;
                 h.Clip.SetExternalText(lastEnvelope);
-                int sendsBefore = h.Input.SendCtrlVCalls;
+                h.Balloons.Clear();
                 h.Engine.PasteLatest();
-                Check.True(h.Clip.HasImage, "第二次粘贴应写入图像");
-                Check.True(Pump.Until(() => h.Input.SendCtrlVCalls == sendsBefore + 1, 1500), "第二次也应注入");
-                Pump.For(400);
-                Check.True(h.Clip.HasImage, "Restore=false 时剪贴板应保持原生图像");
-                Check.Null(h.Clip.TextSnapshot, "Restore=false 时不应恢复信封文本");
+                Check.True(h.Clip.HasImage, "PasteLatest 应把最近接收的图像写回剪贴板");
+                Check.Null(h.Clip.TextSnapshot, "重新写回图像时不应留下信封文本");
+                using (Bitmap pastedAgain = h.Clip.ImageSnapshot())
+                {
+                    Check.Equal(12, pastedAgain.Width, "重新写回的图像宽度应一致");
+                    Check.Equal(10, pastedAgain.Height, "重新写回的图像高度应一致");
+                }
+
+                Check.Equal(h.Clip.Sequence, h.Access.LastOwnSequence, "写回后 LastOwnSequence 应为当前序列号");
+                Check.False(h.Balloons.Any(b => b.Text.Contains("失败")), "正常路径不应弹失败气泡");
+                Check.False(Directory.Exists(Path.Combine(BridgePaths.ReceivedDirectory, "evil.png")), "不应把文件写到 Received 根目录");
             }
         }
 
-        // ------------------------------------------------------------------
         // 9. 文本
         // ------------------------------------------------------------------
-        public static void TextEnvelopeUtf8PasteAndRestore()
+        public static void TextEnvelopeUtf8AndInvalidUtf8()
         {
             using (var h = new ReceiverHarness())
             {
@@ -240,29 +253,18 @@ namespace ClipboardBridge.QA
                 Check.Equal((long)Encoding.UTF8.GetByteCount(message), t.SizeBytes, "SizeBytes 应为 UTF-8 字节数");
                 Check.Equal(1, h.Balloons.Count, "文本完成应气泡一次");
                 Check.Contains("已收到文本", h.Balloons[0].Text, "文本完成气泡文案");
-                Check.Contains("按 " + h.HotkeyText + " 粘贴", h.Balloons[0].Text, "文本完成气泡应含热键");
+                Check.Contains("直接 Ctrl+V", h.Balloons[0].Text, "完成气泡应提示直接 Ctrl+V");
+                Check.False(h.Balloons[0].Text.Contains("按 "), "完成气泡不应再提示热键");
+                Check.True(h.Clip.LastWrite != null, "默认应已把原生内容写回剪贴板");
+                Check.Equal("UnicodeText", h.Clip.LastWrite.Kind == "Text" ? "Text" : (h.Clip.LastWrite.Formats.Contains("UnicodeText") ? "UnicodeText" : h.Clip.LastWrite.Kind), "文本应写成 UnicodeText");
 
-                h.Settings.RestoreClipboardAfterPaste = true;
-                h.Input.ModifiersDown = false;
-                h.Input.SendResult = true;
-                h.Input.Foreground = new IntPtr(0x8888);
-                h.Clip.SetExternalText(envelope);
-
+                // 再次通过“粘贴最近接收”重写：文本相同、不新增记录。
+                Check.Equal(message, h.Clip.TextSnapshot, "默认应已自动写回原文（或剪贴板为同一信封文本时由引擎还原）");
                 h.Engine.PasteLatest();
-
-                Check.Equal(message, h.Clip.TextSnapshot, "PasteLatest 应把 UnicodeText 写入剪贴板");
-                Check.True(h.Clip.LastWrite.Formats.Contains("UnicodeText"), "剪贴板写入格式应为 UnicodeText");
-                Check.True(Pump.Until(() => h.Input.SendCtrlVCalls == 1, 1500), "应注入一次 Ctrl+V");
-                Check.True(Pump.Until(() => h.Clip.TextSnapshot == envelope, 1500), "注入后应恢复信封文本");
-                Check.Equal(h.Clip.Sequence, h.Access.LastOwnSequence, "恢复后 LastOwnSequence 应更新");
-
-                // CompletedTransfer 可重复使用。
-                int sends = h.Input.SendCtrlVCalls;
-                h.Engine.PasteLatest();
-                Check.Equal(message, h.Clip.TextSnapshot, "再次粘贴应还原同一文本");
-                Check.True(Pump.Until(() => h.Input.SendCtrlVCalls == sends + 1, 1500), "再次触发应再次注入");
-                Check.True(Pump.Until(() => h.Clip.TextSnapshot == envelope, 1500), "再次注入后应恢复信封");
-                Check.Equal(1, h.Engine.RecentTransfers.Count, "重复粘贴不应新增接收记录");
+                Check.Equal(message, h.Clip.TextSnapshot, "重新写回应还原同一文本");
+                Check.True(h.Clip.LastWrite.Formats.Contains("UnicodeText"), "写入格式应含 UnicodeText");
+                Check.Equal(h.Clip.Sequence, h.Access.LastOwnSequence, "写回后 LastOwnSequence 应更新");
+                Check.Equal(1, h.Engine.RecentTransfers.Count, "重复写回不应新增接收记录");
                 Check.Equal(t.Id, h.Engine.Latest.Id, "Latest 应保持不变");
 
                 // 非法 UTF-8：替换字符，不崩。
@@ -280,7 +282,7 @@ namespace ClipboardBridge.QA
         // ------------------------------------------------------------------
         // 10. 可执行文件拦截
         // ------------------------------------------------------------------
-        public static void ExecutablePackagesAreNotAutoPastedByDefault()
+        public static void ExecutablePackagesAreNotAutoRestoredByDefault()
         {
             using (var h = new ReceiverHarness())
             {
@@ -291,6 +293,8 @@ namespace ClipboardBridge.QA
                     ("macros/Report.DOCM", Fixtures.Utf8("docm")));
                 Check.True(ArchiveHelper.ContainsExecutableEntries(zip), "夹具 zip 应被识别为含可执行文件");
 
+                // 默认 AllowExecutablePaste=false：照常落盘保存，但不写回剪贴板、气泡提示。
+                h.Settings.AllowExecutablePaste = false;
                 string envelope = h.Feed(new TransferPackage { Kind = TransferKind.Files, Name = "混合包", Payload = zip });
                 CompletedTransfer t = h.Engine.Latest;
                 Check.NotNull(t, "含可执行文件的包应照常落盘并保存记录");
@@ -301,39 +305,31 @@ namespace ClipboardBridge.QA
                 Check.True(File.Exists(Path.Combine(t.StageDirectory, "macros", "Report.DOCM")), "docm 应已解压");
                 Check.Equal(4, t.TopLevelPaths.Count, "顶层路径应为 4 个");
 
-                // 默认 AllowExecutablePaste=false：不设置剪贴板、不 SendCtrlV、气泡提示。
-                h.Settings.AllowExecutablePaste = false;
-                h.Input.ModifiersDown = false;
-                h.Input.SendResult = true;
-                h.Input.Foreground = new IntPtr(0x9999);
-                h.Clip.SetExternalText(envelope);
-                uint sequence = h.Clip.Sequence;
-                int writesBefore = h.Clip.WriteCount;
+                Check.Equal(0, h.Clip.WriteCount, "默认设置下含可执行文件不应写回剪贴板");
+                Check.False(h.Clip.HasFileDropList, "默认设置下不应设置 FileDrop");
+                Check.Contains("已收到 混合包", h.LastBalloon.Text, "完成气泡应提示已收到");
+                Check.Contains("含可执行文件", h.LastBalloon.Text, "拦截气泡应说明含可执行文件");
+                Check.Contains("已保存到接收目录", h.LastBalloon.Text, "拦截气泡应说明已保存到接收目录");
+                Check.Contains("未写入剪贴板", h.LastBalloon.Text, "拦截气泡应说明未写入剪贴板");
+
+                // 关闭自动写回时重新写回：给出同样的拦截提示，不写剪贴板。
+                h.Settings.AutoRestoreOnReceive = false;
                 h.Balloons.Clear();
-
                 h.Engine.PasteLatest();
-                Pump.For(300);
-
-                Check.Equal(0, h.Input.SendCtrlVCalls, "默认设置下含可执行文件不应注入 Ctrl+V");
-                Check.Equal(writesBefore, h.Clip.WriteCount, "默认设置下不应写剪贴板（不设置 FileDrop）");
-                Check.Equal(sequence, h.Clip.Sequence, "默认设置下剪贴板内容不应变化");
-                Check.Equal(envelope, h.Clip.TextSnapshot, "剪贴板应仍为信封文本");
+                Check.Equal(0, h.Clip.WriteCount, "未允许时手动写回也不应写剪贴板");
                 Check.Equal(1, h.Balloons.Count, "拦截应气泡一次");
                 Check.Contains("含可执行文件", h.Balloons[0].Text, "拦截气泡应说明含可执行文件");
-                Check.Contains("未自动粘贴", h.Balloons[0].Text, "拦截气泡应说明未自动粘贴");
-                Check.Contains("打开接收目录", h.Balloons[0].Text, "拦截气泡应指引打开接收目录");
                 Check.Equal(ToolTipIcon.Warning, h.Balloons[0].Icon, "拦截气泡图标应为 Warning");
 
-                // AllowExecutablePaste=true：允许。
+                // AllowExecutablePaste=true：允许写回 FileDrop。
                 h.Settings.AllowExecutablePaste = true;
                 h.Engine.PasteLatest();
-                Check.Equal(writesBefore + 1, h.Clip.WriteCount, "允许后应写入剪贴板一次");
+                Check.Equal(1, h.Clip.WriteCount, "允许后应写入剪贴板一次");
                 Check.True(h.Clip.HasFileDropList, "允许后剪贴板应含 FileDrop");
                 Check.SequenceEqual(t.TopLevelPaths, h.Clip.FilePathsSnapshot, "FileDrop 应为顶层还原路径");
-                Check.True(Pump.Until(() => h.Input.SendCtrlVCalls == 1, 1500), "允许后应注入 Ctrl+V");
                 h.Settings.AllowExecutablePaste = false;
 
-                // 不含风险扩展名的包：默认设置下正常粘贴。
+                // 不含风险扩展名的包：默认设置下完成即写回。
                 byte[] png;
                 using (Bitmap bitmap = Images.Opaque(6, 6))
                 {
@@ -347,19 +343,27 @@ namespace ClipboardBridge.QA
                     ("report.docx", Fixtures.Utf8("docx")));
                 Check.False(ArchiveHelper.ContainsExecutableEntries(safeZip), "安全包不应命中风险扩展名");
 
+                h.Settings.AutoRestoreOnReceive = true;
+                h.Settings.AllowExecutablePaste = false;
                 h.Balloons.Clear();
-                string safeEnvelope = h.Feed(new TransferPackage { Kind = TransferKind.Files, Name = "安全包", Payload = safeZip });
+                h.Feed(new TransferPackage { Kind = TransferKind.Files, Name = "安全包", Payload = safeZip });
                 CompletedTransfer safe = h.Engine.Latest;
                 Check.False(safe.ContainsExecutable, "安全包 ContainsExecutable 应为 false");
-                h.Clip.SetExternalText(safeEnvelope);
-                h.Engine.PasteLatest();
-                Check.True(h.Clip.HasFileDropList, "安全包应直接写入 FileDrop");
+                Check.True(h.Clip.HasFileDropList, "安全包应在接收完成时直接写入 FileDrop");
                 Check.SequenceEqual(safe.TopLevelPaths, h.Clip.FilePathsSnapshot, "安全包 FileDrop 应为顶层还原路径");
-                Check.True(Pump.Until(() => h.Input.SendCtrlVCalls == 2, 1500), "安全包应注入 Ctrl+V");
                 Check.False(h.Balloons.Any(b => b.Text.Contains("含可执行文件")), "安全包不应出现可执行文件拦截提示");
+                Check.Contains("剪贴板已还原", h.LastBalloon.Text, "安全包完成气泡应说明剪贴板已还原");
             }
         }
-
+        // ------------------------------------------------------------------
+        // 8c. 图片 → 文本输入框：提示 + 不把原始信封放回剪贴板
+        // ------------------------------------------------------------------
+        // ------------------------------------------------------------------
+        // 9. 文本
+        // ------------------------------------------------------------------
+        // ------------------------------------------------------------------
+        // 10. 可执行文件拦截
+        // ------------------------------------------------------------------
         public static void RiskyNamesWithTrailingDotOrSpace()
         {
             string[] names = { "evil.exe.", "evil.exe ", "nested/dir/Evil.Lnk.", "sub/run.bat .", "MACRO.DOCM. " };
@@ -386,7 +390,6 @@ namespace ClipboardBridge.QA
                     h.Balloons.Clear();
                     h.Engine.PasteLatest();
                     Check.Equal(writes, h.Clip.WriteCount, "无可用接收时不应写剪贴板");
-                    Check.Equal(0, h.Input.SendCtrlVCalls, "无可用接收时不应注入");
                     Check.Contains("还没有收到可还原的外网数据", h.LastBalloon.Text, "应提示无接收");
                 }
             }
@@ -394,149 +397,6 @@ namespace ClipboardBridge.QA
 
         // ------------------------------------------------------------------
         // 11. 注入等待逻辑
-        // ------------------------------------------------------------------
-        public static void InjectionWaitsWhileModifiersHeldThenTimesOut()
-        {
-            using (var h = new ReceiverHarness(pollMs: 10, timeoutMs: 300, restoreDelayMs: 100))
-            {
-                string envelope;
-                FeedText(h, "按住修饰键不注入", out envelope);
-                h.Balloons.Clear();
-                h.Input.ModifiersDown = true;
-                h.Input.SendResult = true;
-                h.Clip.SetExternalText(envelope);
-
-                h.Engine.PasteLatest();
-
-                Check.Equal("按住修饰键不注入", h.Clip.TextSnapshot, "PasteLatest 应立即写入原生文本");
-                Check.True(Pump.Until(() => h.Balloons.Any(b => b.Text.Contains("请按 Ctrl+V")), 2000), "超时后应提示手动 Ctrl+V");
-                Check.Equal(0, h.Input.SendCtrlVCalls, "修饰键一直按住时不应注入 Ctrl+V");
-                Check.Equal("按住修饰键不注入", h.Clip.TextSnapshot, "超时后剪贴板应保留原生文本（不恢复信封）");
-                Check.True(h.Input.ModifierQueries > 0, "应轮询过修饰键状态");
-                Pump.For(300);
-                Check.Equal(0, h.Input.SendCtrlVCalls, "超时后继续等待也不应注入");
-                Check.Equal(1, h.Balloons.Count, "仅应有一个提示气泡");
-                Check.Contains("已还原到剪贴板", h.Balloons[0].Text, "超时气泡应说明已还原到剪贴板");
-            }
-        }
-
-        public static void InjectionTimesOutEvenIfModifiersReleasedDuringUiStall()
-        {
-            using (var h = new ReceiverHarness(pollMs: 10, timeoutMs: 250, restoreDelayMs: 100))
-            {
-                string envelope;
-                FeedText(h, "超时后不再注入", out envelope);
-                h.Balloons.Clear();
-                h.Input.ModifiersDown = true;
-                h.Input.SendResult = true;
-                h.Clip.SetExternalText(envelope);
-
-                h.Engine.PasteLatest();
-                Pump.For(60);
-                Check.Equal(0, h.Input.SendCtrlVCalls, "按住期间不应注入");
-
-                // 模拟 UI 线程卡顿超过总超时：卡顿期间用户松开修饰键（期间不泵消息，因此没有任何 tick）。
-                System.Threading.Thread.Sleep(400);
-                h.Input.ModifiersDown = false;
-
-                Check.True(Pump.Until(() => h.Balloons.Any(b => b.Text.Contains("请按 Ctrl+V")), 1500), "卡顿恢复后的首个 tick 已超时，应提示手动 Ctrl+V");
-                Pump.For(200);
-                Check.Equal(0, h.Input.SendCtrlVCalls, "超过总超时后即使修饰键已松开也不应再注入");
-                Check.Equal("超时后不再注入", h.Clip.TextSnapshot, "剪贴板应保留原生文本");
-            }
-        }
-
-        public static void InjectionHappensAfterModifiersReleased()
-        {
-            using (var h = new ReceiverHarness(pollMs: 10, timeoutMs: 900, restoreDelayMs: 100))
-            {
-                string envelope;
-                FeedText(h, "松开后注入", out envelope);
-                h.Balloons.Clear();
-                h.Input.ModifiersDown = true;
-                h.Input.SendResult = true;
-                h.Clip.SetExternalText(envelope);
-
-                h.Engine.PasteLatest();
-                Pump.For(180);
-                Check.Equal(0, h.Input.SendCtrlVCalls, "修饰键按住期间不应注入");
-
-                h.Input.ModifiersDown = false;
-                Check.True(Pump.Until(() => h.Input.SendCtrlVCalls >= 1, 1500), "松开修饰键后应注入");
-                Check.Equal(1, h.Input.SendCtrlVCalls, "应只注入一次");
-                Check.False(h.Balloons.Any(b => b.Text.Contains("请按 Ctrl+V")), "正常注入不应提示手动粘贴");
-                Check.True(Pump.Until(() => h.Clip.TextSnapshot == envelope, 1500), "注入后应恢复原信封文本");
-            }
-        }
-
-        public static void InjectionCancelledWhenForegroundChanges()
-        {
-            using (var h = new ReceiverHarness(pollMs: 10, timeoutMs: 900, restoreDelayMs: 100))
-            {
-                string envelope;
-                FeedText(h, "前台变化不注入", out envelope);
-                h.Balloons.Clear();
-                IntPtr target = new IntPtr(0x5001);
-                h.Input.Foreground = target;
-                h.Input.ModifiersDown = true;
-                h.Input.SendResult = true;
-                h.Clip.SetExternalText(envelope);
-
-                h.Engine.PasteLatest();
-                Pump.For(60);
-                h.Input.Foreground = new IntPtr(0x5002);
-                h.Input.ModifiersDown = false;
-
-                Check.True(Pump.Until(() => h.Balloons.Any(b => b.Text.Contains("请按 Ctrl+V")), 1500), "前台变化后应提示手动 Ctrl+V");
-                Check.Equal(0, h.Input.SendCtrlVCalls, "前台窗口变化后不应注入");
-                Check.Equal("前台变化不注入", h.Clip.TextSnapshot, "剪贴板应保留原生文本");
-                Pump.For(200);
-                Check.Equal(0, h.Input.SendCtrlVCalls, "继续等待也不应注入");
-
-                // 变体：松键后、首次轮询前前台已变化。
-                h.Balloons.Clear();
-                h.Input.Foreground = target;
-                h.Input.ModifiersDown = false;
-                h.Clip.SetExternalText(envelope);
-                h.Engine.PasteLatest();
-                h.Input.Foreground = new IntPtr(0x5003);
-                Check.True(Pump.Until(() => h.Balloons.Any(b => b.Text.Contains("请按 Ctrl+V")), 1500), "立即变化的前台窗口也不应注入");
-                Check.Equal(0, h.Input.SendCtrlVCalls, "前台变化后仍不应注入");
-            }
-        }
-
-        public static void SendCtrlVFailureKeepsNativeClipboard()
-        {
-            using (var h = new ReceiverHarness(pollMs: 10, timeoutMs: 900, restoreDelayMs: 100))
-            {
-                string envelope;
-                FeedText(h, "注入失败保留原生", out envelope);
-                h.Balloons.Clear();
-                h.Input.ModifiersDown = false;
-                h.Input.SendResult = false;
-                h.Input.Foreground = new IntPtr(0x6001);
-                h.Clip.SetExternalText(envelope);
-
-                h.Engine.PasteLatest();
-
-                Check.True(Pump.Until(() => h.Input.SendCtrlVCalls >= 1, 1500), "应尝试注入一次");
-                Check.True(Pump.Until(() => h.Balloons.Any(b => b.Text.Contains("请按 Ctrl+V")), 1500), "注入失败应提示手动 Ctrl+V");
-                Check.Equal(1, h.Input.SendCtrlVCalls, "只应尝试一次");
-                Check.Equal(1, h.Balloons.Count, "仅一个失败提示气泡");
-                Pump.For(400);
-                Check.Equal("注入失败保留原生", h.Clip.TextSnapshot, "注入失败后剪贴板应保留原生文本，不应恢复信封");
-                Check.Equal(h.Clip.Sequence, h.Access.LastOwnSequence, "剪贴板仍为本次自有写入");
-
-                // 故障恢复后再次触发应可注入。
-                h.Input.SendResult = true;
-                h.Engine.PasteLatest();
-                Check.True(Pump.Until(() => h.Input.SendCtrlVCalls == 2, 1500), "恢复后再次触发应可注入");
-            }
-        }
-
-        // ------------------------------------------------------------------
-        // 12. 无接收 / 最近接收 / 上限
-        // ------------------------------------------------------------------
         public static void PasteWithoutReceiptAndLatestSelection()
         {
             using (var h = new ReceiverHarness())
@@ -549,7 +409,6 @@ namespace ClipboardBridge.QA
                 Check.Equal(1, h.Balloons.Count, "无接收时应气泡一次");
                 Check.Contains("还没有收到可还原的外网数据", h.Balloons[0].Text, "无接收气泡文案");
                 Check.Equal(0, h.Clip.WriteCount, "无接收时不应写剪贴板");
-                Check.Equal(0, h.Input.SendCtrlVCalls, "无接收时不应注入");
 
                 for (int i = 0; i < 12; i++)
                 {
@@ -562,11 +421,11 @@ namespace ClipboardBridge.QA
                 Check.Equal("消息-11", h.Engine.Latest.TextContent, "Latest 应为 消息-11");
 
                 h.Balloons.Clear();
-                h.Input.ModifiersDown = false;
-                h.Input.SendResult = true;
                 h.Engine.PasteLatest();
                 Check.Equal("消息-11", h.Clip.TextSnapshot, "PasteLatest 应使用最近完成的 transfer");
-                Check.True(Pump.Until(() => h.Input.SendCtrlVCalls == 1, 1500), "应注入 Ctrl+V");
+                Check.Equal(h.Clip.Sequence, h.Access.LastOwnSequence, "手动写回应记录为自有写入");
+                Check.Equal(1, h.Balloons.Count, "手动写回应气泡一次");
+                Check.Contains("已写回剪贴板", h.Balloons[0].Text, "手动写回气泡文案");
             }
         }
 
@@ -583,14 +442,12 @@ namespace ClipboardBridge.QA
                 h.Engine.PasteLatest();
 
                 Check.Equal(writes, h.Clip.WriteCount, "发送端模式下 PasteLatest 不应写剪贴板");
-                Check.Equal(0, h.Input.SendCtrlVCalls, "发送端模式下 PasteLatest 不应注入");
                 Check.Equal(0, h.Balloons.Count, "发送端模式下 PasteLatest 不应气泡");
                 Check.True(h.Engine.HasCompleted, "切到发送端不应清理最近接收记录");
 
                 // 重新切回接收端后可继续使用。
                 h.Settings.Mode = BridgeModes.Receiver;
                 h.Clip.SetExternalText(envelope);
-                h.Input.ModifiersDown = false;
                 h.Engine.PasteLatest();
                 Check.Equal("已有接收", h.Clip.TextSnapshot, "切回接收端后应可粘贴");
             }
@@ -663,6 +520,158 @@ namespace ClipboardBridge.QA
         // ------------------------------------------------------------------
         // 清理
         // ------------------------------------------------------------------
+        // 进度小窗 / 停滞告警 / 自动还原
+        // ------------------------------------------------------------------
+        public static void ReceiveProgressPopupAndStallWarning()
+        {
+            using (var h = new ReceiverHarness(stallWarnMs: 3000))
+            {
+                string root = Fixtures.Unique("recv-progress");
+                byte[] a = Fixtures.Random(30000, 71);
+                Fixtures.Write(Path.Combine(root, "进度.bin"), a);
+                TransferPackage package = ArchiveHelper.PackPaths(new List<string> { Path.Combine(root, "进度.bin") });
+                List<string> parts = EnvelopeCodec.EncodeParts(package, 10000);
+                Check.True(parts.Count >= 4, "夹具应至少 4 块（实际 " + parts.Count + "）");
+
+                // 每个新块都推一次进度，不弹气泡。
+                h.Engine.HandleEnvelopeText(parts[0]);
+                ReceiveProgressInfo p1 = h.Progress.Last();
+                Check.NotNull(p1, "首块后应推送进度");
+                Check.False(p1.Stalled, "刚收到块不应标记停滞");
+                Check.Equal(1, p1.ReceivedParts, "进度应显示已收 1 块");
+                Check.Equal(parts.Count, p1.TotalParts, "进度应显示总块数");
+                Check.Contains("进度.bin", p1.DisplayName, "进度应含名称");
+                Check.True(p1.MissingText.Contains("2"), "缺块文本应含第 2 块（实际：" + p1.MissingText + "）");
+                Check.False(p1.MissingText.Contains("1,"), "已收到的第 1 块不应列为缺块");
+                Check.Equal(0, h.Balloons.Count, "进度只更新小窗，不弹气泡");
+
+                h.Engine.HandleEnvelopeText(parts[1]);
+                Check.Equal(2, h.Progress.Last().ReceivedParts, "第二块后进度应为 2/N");
+                h.Engine.HandleEnvelopeText(parts[2]);
+                Check.Equal(3, h.Progress.Last().ReceivedParts, "第三块后进度应为 3/N");
+                Check.Equal(0, h.Clip.WriteCount, "未完成时不应写剪贴板");
+
+                // 缺块停滞后：只警告一次，列出缺的块号，并提示重发。
+                Check.True(Pump.Until(() => CountBalloons(h, "接收不完整") >= 1, 15000), "停滞后应警告缺块");
+                BalloonRecord warn = h.Balloons.First(b => b.Text.Contains("接收不完整"));
+                Check.Equal(ToolTipIcon.Warning, warn.Icon, "停滞警告图标应为 Warning");
+                Check.Contains("进度.bin", warn.Text, "停滞警告应含名称");
+                Check.Contains("缺 4", warn.Text, "停滞警告应列出缺的块号（实际：" + warn.Text + "）");
+                Check.Contains("重发上一个文件", warn.Text, "停滞警告应提示重发");
+                Check.False(h.Engine.HasCompleted, "缺块时不应完成");
+                Pump.For(3500);
+                Check.Equal(1, CountBalloons(h, "接收不完整"), "同一会话停滞只警告一次");
+                Check.True(h.Progress.Last().Stalled, "停滞时进度应标记 Stalled");
+
+                // 补齐后完成：进度收起、气泡提示已收到。
+                for (int i = 3; i < parts.Count; i++)
+                {
+                    h.Engine.HandleEnvelopeText(parts[i]);
+                }
+
+                Check.True(h.Engine.HasCompleted, "补齐后应完成");
+                Check.Contains("已收到", h.LastBalloon.Text, "完成气泡应提示已收到");
+                Check.Null(h.Progress.Last(), "完成后进度回调应收到 null");
+                int count = h.Balloons.Count;
+                Pump.For(6500);
+                Check.Equal(1, CountBalloons(h, "接收不完整"), "完成后不应再有停滞警告");
+                Check.Equal(count, h.Balloons.Count, "完成后不应再有任何气泡");
+            }
+        }
+
+        public static void AutoRestoreOnReceiveWritesNativeContent()
+        {
+            using (var h = new ReceiverHarness())
+            {
+                Check.True(h.Settings.AutoRestoreOnReceive, "默认应开启接收后自动写回剪贴板");
+
+                // 文件包：完成后剪贴板直接是 FileDrop，气泡提示直接 Ctrl+V。
+                byte[] zip = EnvelopeTools.MakeZip(("自动还原.txt", Fixtures.Utf8("auto restore")));
+                h.Feed(new TransferPackage { Kind = TransferKind.Files, Name = "自动还原", Payload = zip });
+                CompletedTransfer t = h.Engine.Latest;
+                Check.NotNull(t, "文件包应完成");
+                Check.True(h.Clip.HasFileDropList, "完成后剪贴板应已是 FileDrop");
+                Check.SequenceEqual(t.TopLevelPaths, h.Clip.Writes[h.Clip.WriteCount - 1].FilePaths, "FileDrop 应指向接收目录中的文件");
+                Check.Equal(h.Clip.Sequence, h.Access.LastOwnSequence, "自动还原写入应更新 LastOwnSequence");
+                Check.Equal(1, h.Clip.WriteCount, "完成时只写一次剪贴板（无额外恢复写入）");
+                Check.Contains("剪贴板已还原", h.LastBalloon.Text, "完成气泡应说明剪贴板已还原");
+                Check.Contains("直接 Ctrl+V", h.LastBalloon.Text, "气泡应提示直接 Ctrl+V");
+                Check.False(h.LastBalloon.Text.Contains("按 "), "气泡不应再提示热键（实际：" + h.LastBalloon.Text + "）");
+
+                // 图片：位图 + 文件同时放入剪贴板（聊天软件按位图、资源管理器按文件都能 Ctrl+V）。
+                byte[] png;
+                using (Bitmap bitmap = Images.Transparent(20, 12))
+                {
+                    png = Images.ToPng(bitmap);
+                }
+
+                string imageEnvelope = h.Feed(new TransferPackage { Kind = TransferKind.Image, Name = "截图.png", Payload = png });
+                Check.True(h.Clip.HasImage, "图片接收后剪贴板应含位图");
+                Check.True(h.Clip.HasFileDropList, "图片接收后剪贴板应同时含文件");
+                using (Bitmap pasted = h.Clip.ImageSnapshot())
+                {
+                    Check.Equal(20, pasted.Width, "位图宽度应一致");
+                    Check.Equal(12, pasted.Height, "位图高度应一致");
+                }
+                Check.Contains("已收到图片", h.LastBalloon.Text, "图片完成气泡");
+                Check.Contains("直接 Ctrl+V", h.LastBalloon.Text, "图片气泡应提示直接 Ctrl+V");
+
+                // 文本：直接是 UnicodeText。
+                h.Feed(new TransferPackage { Kind = TransferKind.Text, Name = "", Payload = Encoding.UTF8.GetBytes("自动还原文本") });
+                Check.Equal("自动还原文本", h.Clip.TextSnapshot, "文本接收后剪贴板应直接是文本");
+                Check.Contains("已收到文本", h.LastBalloon.Text, "文本完成气泡");
+
+                // 旧信封再次到达（如发送端手动重发）：通道安静约 2 秒后重新还原最近一次完成的原生内容（这里是文本）。
+                int writes = h.Clip.WriteCount;
+                h.Clip.SetExternalText(imageEnvelope);
+                h.Engine.HandleEnvelopeText(imageEnvelope);
+                Check.Equal(writes, h.Clip.WriteCount, "重复块到达时不应立即覆盖剪贴板");
+                Check.True(Pump.Until(() => h.Clip.WriteCount > writes, 6000), "通道安静后应重新还原");
+                Check.Equal("自动还原文本", h.Clip.TextSnapshot, "重新还原后剪贴板应是最近完成的原生内容");
+                Check.Equal(1, CountBalloons(h, "已收到图片"), "重新还原不应再气泡");
+
+                // 等待期间用户复制了别的内容：不能覆盖用户的内容。
+                int writes2 = h.Clip.WriteCount;
+                h.Clip.SetExternalText("用户自己复制的内容");
+                h.Engine.HandleEnvelopeText(imageEnvelope);
+                Pump.For(3000);
+                Check.Equal("用户自己复制的内容", h.Clip.TextSnapshot, "剪贴板为非信封内容时不应被自动还原覆盖");
+                Check.Equal(writes2, h.Clip.WriteCount, "跳过自动还原时不应写剪贴板");
+            }
+        }
+
+        public static void AutoRestoreRespectsExecutableGuardAndSetting()
+        {
+            using (var h = new ReceiverHarness())
+            {
+                // 含可执行文件且未允许：只落盘，不写剪贴板，气泡说明原因。
+                byte[] zip = EnvelopeTools.MakeZip(("tool.exe", Fixtures.Utf8("MZ fake")));
+                string envelope = EnvelopeCodec.EncodeParts(new TransferPackage { Kind = TransferKind.Files, Name = "带exe", Payload = zip }, 0)[0];
+                h.Clip.SetExternalText(envelope);
+                h.Engine.HandleEnvelopeText(envelope);
+                CompletedTransfer t = h.Engine.Latest;
+                Check.NotNull(t, "应完成");
+                Check.True(t.ContainsExecutable, "夹具应标记含可执行文件");
+                Check.Equal(0, h.Clip.WriteCount, "未允许时可执行包不应自动写入剪贴板");
+                Check.Equal(envelope, h.Clip.TextSnapshot, "未允许时可执行包不应自动写入剪贴板");
+                Check.Contains("含可执行文件", h.LastBalloon.Text, "未自动还原时气泡应说明含可执行文件");
+                Check.Contains("未写入剪贴板", h.LastBalloon.Text, "未自动还原时气泡应说明未写入剪贴板");
+
+                // 关闭自动还原：普通文件也不写剪贴板。
+                h.Settings.AutoRestoreOnReceive = false;
+                string plain = EnvelopeCodec.EncodeParts(new TransferPackage { Kind = TransferKind.Files, Name = "plain", Payload = EnvelopeTools.MakeZip(("plain.txt", Fixtures.Utf8("x"))) }, 0)[0];
+                h.Clip.SetExternalText(plain);
+                h.Engine.HandleEnvelopeText(plain);
+                Check.Equal(0, h.Clip.WriteCount, "关闭自动还原后不应写剪贴板");
+                Check.Equal(plain, h.Clip.TextSnapshot, "关闭自动还原后剪贴板应保持信封文本");
+                Check.False(h.Clip.HasFileDropList, "关闭自动还原后不应写 FileDrop");
+                Check.Contains("粘贴最近接收", h.LastBalloon.Text, "关闭自动还原时气泡应提示托盘菜单");
+                int writes = h.Clip.WriteCount;
+                h.Engine.HandleEnvelopeText(plain);
+                Pump.For(3000);
+                Check.Equal(writes, h.Clip.WriteCount, "关闭自动还原后重复块也不应触发还原");
+            }
+        }
         public static void CleanupRemovesOnlyExpiredUnusedDirectories()
         {
             using (var h = new ReceiverHarness())
@@ -676,32 +685,47 @@ namespace ClipboardBridge.QA
                 Check.NotNull(kept, "夹具应完成");
                 Directory.SetLastWriteTimeUtc(kept.StageDirectory, DateTime.UtcNow.AddDays(-30));
 
-                string oldDir = Path.Combine(received, "aaaaaaaaaaaaaaaa");
-                string recentDir = Path.Combine(received, "bbbbbbbbbbbbbbbb");
-                Directory.CreateDirectory(oldDir);
-                File.WriteAllText(Path.Combine(oldDir, "x.txt"), "x");
-                Directory.CreateDirectory(recentDir);
-                File.WriteAllText(Path.Combine(recentDir, "y.txt"), "y");
-                Directory.SetLastWriteTimeUtc(oldDir, DateTime.UtcNow.AddDays(-10));
-                Directory.SetLastWriteTimeUtc(recentDir, DateTime.UtcNow.AddDays(-1));
+                string MakeDir(string name, int ageDays)
+                {
+                    string dir = Path.Combine(received, name);
+                    Directory.CreateDirectory(dir);
+                    File.WriteAllText(Path.Combine(dir, "x.txt"), "x");
+                    Directory.SetLastWriteTimeUtc(dir, DateTime.UtcNow.AddDays(-ageDays));
+                    return dir;
+                }
+
+                // 默认保留期 3 天：2 天内保留、5 天内保留、超过 3 天清理。
+                Check.Equal(3, h.Settings.ReceiveRetentionDays, "默认保留 3 天");
+                string recent1 = MakeDir("aaaaaaaaaaaaaaaa", 1);
+                string recent2 = MakeDir("bbbbbbbbbbbbbbbb", 2);
+                string expired = MakeDir("cccccccccccccccc", 5);
 
                 // 10 分钟内非强制清理被节流。
                 h.Engine.CleanupOldReceived(false);
-                Check.True(Directory.Exists(oldDir), "10 分钟内非强制清理应被节流跳过");
+                Check.True(Directory.Exists(expired), "10 分钟内非强制清理应被节流跳过");
 
                 h.Engine.CleanupOldReceived(true);
-                Check.False(Directory.Exists(oldDir), "超过 7 天且未保留的目录应被 force 清理");
-                Check.True(Directory.Exists(recentDir), "7 天内的目录不应被清理");
+                Check.False(Directory.Exists(expired), "超过 3 天且未保留的目录应被 force 清理");
+                Check.True(Directory.Exists(recent1), "1 天内的目录不应被清理");
+                Check.True(Directory.Exists(recent2), "2 天内的目录不应被清理");
                 Check.True(Directory.Exists(kept.StageDirectory), "最近 10 个接收的目录即使很旧也应保留");
                 Check.True(File.Exists(Path.Combine(kept.StageDirectory, "keep.txt")), "保留目录中的文件不应被删除");
 
-                string oldDir2 = Path.Combine(received, "cccccccccccccccc");
-                Directory.CreateDirectory(oldDir2);
-                Directory.SetLastWriteTimeUtc(oldDir2, DateTime.UtcNow.AddDays(-9));
-                h.Engine.CleanupOldReceived(false);
-                Check.True(Directory.Exists(oldDir2), "非强制清理应被节流");
+                // 改为 1 周：5 天的保留，超过 7 天的清理。
+                h.Settings.ReceiveRetentionDays = 7;
+                string age5 = MakeDir("dddddddddddddddd", 5);
+                string age8 = MakeDir("eeeeeeeeeeeeeeee", 8);
                 h.Engine.CleanupOldReceived(true);
-                Check.False(Directory.Exists(oldDir2), "force=true 时过期目录应被清理");
+                Check.True(Directory.Exists(age5), "保留期 1 周时 5 天的目录应保留");
+                Check.False(Directory.Exists(age8), "保留期 1 周时超过 7 天的目录应清理");
+
+                // 改为 1 个月（30 天）：超过 7 天但不足 30 天的保留，超过 30 天的清理。
+                h.Settings.ReceiveRetentionDays = 30;
+                string age20 = MakeDir("ffffffffffffffff", 20);
+                string age40 = MakeDir("1111111111111111", 40);
+                h.Engine.CleanupOldReceived(true);
+                Check.True(Directory.Exists(age20), "保留期 1 个月时 20 天的目录应保留");
+                Check.False(Directory.Exists(age40), "保留期 1 个月时超过 30 天的目录应清理");
             }
         }
     }

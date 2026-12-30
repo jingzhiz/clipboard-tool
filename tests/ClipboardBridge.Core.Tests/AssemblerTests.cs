@@ -242,6 +242,82 @@ namespace ClipboardBridge.Core.Tests
             Assert.Equal(1, assembler.SessionCount);
         }
 
+        public static void ProgressReportsMissingParts()
+        {
+            byte[] payload = TestUtil.RandomBytes(40000, 24);
+            var package = new TransferPackage { Kind = TransferKind.Image, Name = "p.png", Payload = payload };
+            List<EnvelopePart> parts = TestUtil.ParseAll(EnvelopeCodec.EncodeParts(package, 3000));
+            Assert.True(parts.Count >= 5, "need several parts to exercise missing-part reporting");
+
+            var assembler = new EnvelopeAssembler();
+            AssemblyProgress progress;
+            Assert.False(assembler.TryGetProgress("nope", out progress), "unknown id must not report progress");
+            Assert.Equal(0, assembler.GetInProgressSessions().Count);
+
+            assembler.AddPart(parts[0]);
+            DateTime firstSeen = DateTime.UtcNow;
+            Assert.True(assembler.TryGetProgress(parts[0].Id, out progress));
+            Assert.Equal(parts[0].Id, progress.Id);
+            Assert.Equal("p.png", progress.Name);
+            Assert.Equal(1, progress.ReceivedParts);
+            Assert.Equal(parts.Count, progress.TotalParts);
+            Assert.Equal(parts.Count - 1, progress.MissingParts.Length, "all but the first part are missing");
+            Assert.Equal(2, progress.MissingParts[0], "missing parts are 1-based");
+            Assert.Equal(parts.Count, progress.MissingParts[parts.Count - 2]);
+            Assert.Equal("2,3,4,5", progress.MissingText.Substring(0, 7), "missing text is a comma list in ascending order");
+            Assert.True((DateTime.UtcNow - progress.LastUpdateUtc).TotalSeconds < 5, "LastUpdateUtc should be fresh");
+
+            // 乱序收块：缺失列表随之更新，LastUpdateUtc 前进
+            System.Threading.Thread.Sleep(15);
+            assembler.AddPart(parts[3]);
+            Assert.True(assembler.TryGetProgress(parts[0].Id, out progress));
+            Assert.Equal(2, progress.ReceivedParts);
+            // 第 4 块（索引 3）已收：缺失列表从 5 开始
+            Assert.Equal("2,3," + MissingTail(parts.Count, 5), progress.MissingText);
+            Assert.True(progress.LastUpdateUtc >= firstSeen, "LastUpdateUtc must advance on accepted parts");
+
+            IList<AssemblyProgress> inProgress = assembler.GetInProgressSessions();
+            Assert.Equal(1, inProgress.Count);
+            Assert.Equal(parts[0].Id, inProgress[0].Id);
+            Assert.Equal(2, inProgress[0].ReceivedParts);
+
+            // 重复块不改变进度
+            AssemblyResult dup = assembler.AddPart(parts[3]);
+            Assert.True(dup.DuplicatePart);
+            Assert.True(assembler.TryGetProgress(parts[0].Id, out progress));
+            Assert.Equal(2, progress.ReceivedParts);
+
+            // 收齐后不再处于进行中
+            for (int i = 0; i < parts.Count; i++)
+            {
+                if (i == 0 || i == 3)
+                {
+                    continue;
+                }
+
+                assembler.AddPart(parts[i]);
+            }
+
+            Assert.Equal(0, assembler.GetInProgressSessions().Count);
+            Assert.False(assembler.TryGetProgress(parts[0].Id, out progress), "completed session must not report progress");
+        }
+
+        private static string MissingTail(int total, int firstMissing)
+        {
+            var sb = new System.Text.StringBuilder();
+            for (int i = firstMissing; i <= total; i++)
+            {
+                if (sb.Length > 0)
+                {
+                    sb.Append(',');
+                }
+
+                sb.Append(i);
+            }
+
+            return sb.ToString();
+        }
+
         public static void CorruptedOrTruncatedPayloadIsRejected()
         {
             byte[] payload = TestUtil.RandomBytes(6000, 101);

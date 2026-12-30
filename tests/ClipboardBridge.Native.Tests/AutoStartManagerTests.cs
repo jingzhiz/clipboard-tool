@@ -10,6 +10,9 @@ namespace ClipboardBridge.Native.Tests
             const string exePath = @"C:\Program Files\ClipboardBridge Test\ClipboardBridge.exe";
             string valueName = "ClipboardBridge.Test." + Guid.NewGuid().ToString("N");
 
+            // 低完整性/受限令牌会话（如沙箱）写不了 HKCU Run：跳过而不是误报失败。
+            TestUtilities.SkipIfRunKeyNotWritable();
+
             // 只使用独立 valueName，绝不触碰真实的 "ClipboardBridge" 启动项。
             TestUtilities.DeleteRunValue(valueName);
             try

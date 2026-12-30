@@ -198,20 +198,15 @@ namespace ClipboardBridge.QA
                         Check.Equal(0, (int)restored.GetPixel(17, 0).A, "还原图片透明区域应保留");
                     }
 
-                    receiver.Input.ModifiersDown = false;
-                    receiver.Input.SendResult = true;
-                    receiver.Clip.SetExternalText(envelope);
-                    receiver.Engine.PasteLatest();
-
-                    Check.True(receiver.Clip.HasImage, "PasteLatest 应把图片写入剪贴板");
+                    // 图片完成即自动写回：位图 + FileDrop，Snipaste 可直接按 Ctrl+V 贴图。
                     ClipboardWriteRecord record = receiver.Clip.LastWrite;
-                    Check.True(record.HasBitmap, "PasteLatest 写入记录应含 Bitmap");
-                    Check.True(record.Formats.Contains("Bitmap"), "PasteLatest 写入的格式应声明 Bitmap（可供 Snipaste 粘贴）");
+                    Check.True(record.HasBitmap, "接收完成后写入记录应含 Bitmap");
+                    Check.True(record.Formats.Contains("Bitmap"), "写入的格式应声明 Bitmap（可供 Snipaste 粘贴）");
                     using (Bitmap pasted = receiver.Clip.ImageSnapshot())
                     {
-                        Check.Equal(18, pasted.Width, "粘贴到剪贴板的图片宽度应一致");
-                        Check.Equal(11, pasted.Height, "粘贴到剪贴板的图片高度应一致");
-                        Check.Equal(0, (int)pasted.GetPixel(17, 0).A, "粘贴到剪贴板的图片应保留透明通道");
+                        Check.Equal(18, pasted.Width, "写回剪贴板的图片宽度应一致");
+                        Check.Equal(11, pasted.Height, "写回剪贴板的图片高度应一致");
+                        Check.Equal(0, (int)pasted.GetPixel(17, 0).A, "写回剪贴板的图片应保留透明通道");
                     }
 
                     // 模拟 Snipaste 以 Bitmap 方式读取接收端还原结果。
@@ -222,37 +217,22 @@ namespace ClipboardBridge.QA
                         Check.NotNull(fromData, "接收端还原后以 Bitmap 读取应得到图片");
                     }
 
-                    Check.True(Pump.Until(() => receiver.Input.SendCtrlVCalls == 1, 1500), "接收端应注入 Ctrl+V");
+                    // 关闭自动写回后，手动“粘贴最近接收”同样写入位图。
+                    receiver.Settings.AutoRestoreOnReceive = false;
+                    receiver.Clip.SetExternalText(envelope);
+                    receiver.Engine.PasteLatest();
+                    Check.True(receiver.Clip.HasImage, "PasteLatest 应把图片写入剪贴板");
+                    Check.True(receiver.Clip.LastWrite.Formats.Contains("Bitmap"), "PasteLatest 写入的格式应声明 Bitmap");
+                    Check.Contains("直接 Ctrl+V", receiver.LastBalloon.Text, "完成气泡应提示直接 Ctrl+V");
                 }
             }
         }
 
-        public static void DefaultHotkeyDoesNotUseSnipasteF1F3()
-        {
-            var defaults = new AppSettings();
-            Check.Equal("Ctrl+Alt+V", defaults.ReceiverHotkey, "默认接收热键应为 Ctrl+Alt+V");
-            HotkeyGesture gesture;
-            Check.True(HotkeyGesture.TryParse(defaults.ReceiverHotkey, out gesture), "默认热键应可解析");
-            Check.Equal(HotkeyModifiers.Control | HotkeyModifiers.Alt, gesture.Modifiers, "默认热键修饰键应为 Ctrl+Alt");
-            Check.Equal(Keys.V, gesture.Key, "默认热键主键应为 V");
-            Check.True(gesture.Key != Keys.F1 && gesture.Key != Keys.F3, "默认热键不应占用 Snipaste 的 F1/F3");
-            Check.Equal("Ctrl+Alt+V", HotkeyRules.DefaultText, "UI 层默认热键文本应为 Ctrl+Alt+V");
-
-            // Snipaste 默认热键 F1（截图）/F3（贴图）不应出现在我们的任何默认配置里。
-            foreach (string text in new[] { defaults.ReceiverHotkey, HotkeyRules.DefaultText })
-            {
-                HotkeyGesture parsed;
-                Check.True(HotkeyGesture.TryParse(text, out parsed), "配置中的热键应可解析");
-                Check.True(parsed.Key != Keys.F1 && parsed.Key != Keys.F3, "任何默认配置都不应使用 F1/F3");
-            }
-        }
-
-        public static void NoCtrlVInterceptionOrKeyboardHooks()
+        /// <summary>应用与 Native 层不再自带全局热键或按键注入，避免与 Snipaste 的 F1/F3 或用户 Ctrl+C/V 冲突。</summary>
+        public static void NoGlobalHotkeyOrInputInjectionInApp()
         {
             Assembly app = typeof(BridgeApplicationContext).Assembly;
-            Assembly native = typeof(InputSimulator).Assembly;
-            var sendInputDeclaringTypes = new List<Type>();
-
+            Assembly native = typeof(ClipboardWatcher).Assembly;
             foreach (Assembly assembly in new[] { app, native })
             {
                 foreach (Type type in assembly.GetTypes())
@@ -267,35 +247,14 @@ namespace ClipboardBridge.QA
 
                         string entry = dllImport.EntryPoint ?? method.Name;
                         Check.False(
-                            entry == "SetWindowsHookEx" || entry == "SetWindowsHookExW" || entry == "SetWindowsHookExA"
+                            entry == "RegisterHotKey" || entry == "UnregisterHotKey" || entry == "SendInput"
+                            || entry == "SetWindowsHookEx" || entry == "SetWindowsHookExW" || entry == "SetWindowsHookExA"
                             || entry == "CallNextHookEx" || entry == "UnhookWindowsHookEx" || entry == "keybd_event" || entry == "mouse_event",
-                            "不应存在低级键盘钩子/旧式按键注入 API：" + type.FullName + "." + entry);
-
-                        if (entry == "SendInput")
-                        {
-                            sendInputDeclaringTypes.Add(type.DeclaringType ?? type);
-                        }
-
-                        if (entry == "RegisterHotKey")
-                        {
-                            Check.Equal(typeof(HotkeyManager).Assembly, assembly, "RegisterHotKey 应只在 Native 层");
-                        }
+                            "不应存在全局热键、按键注入或键盘钩子 API：" + type.FullName + "." + entry);
                     }
                 }
             }
-
-            // SendInput 只允许出现在 InputSimulator（仅由热键粘贴路径按需调用，不拦截用户 Ctrl+C/V）。
-            Check.True(sendInputDeclaringTypes.Count > 0, "应能通过反射找到 SendInput 声明（用于确认范围）");
-            foreach (Type declaring in sendInputDeclaringTypes)
-            {
-                Check.Equal(typeof(InputSimulator), declaring, "SendInput 只应封装在 InputSimulator 中");
-            }
-
-            // 应用代码中没有任何鼠标/键盘钩子拦截或全局按键捕获注册。
-            Check.False(typeof(HotkeyManager).GetMethods(BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
-                .Any(m => m.GetCustomAttribute<DllImportAttribute>() != null), "HotkeyManager 不应直接 P/Invoke（统一走 NativeMethods）");
         }
-
         private static bool IsRichFormatName(string format)
         {
             if (string.IsNullOrEmpty(format))

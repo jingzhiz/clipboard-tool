@@ -37,6 +37,65 @@ namespace ClipboardBridge.Core
             }
         }
 
+        /// <summary>查询某个未完成会话的进度；会话不存在（未开始或已完成）时返回 false。</summary>
+        public bool TryGetProgress(string id, out AssemblyProgress progress)
+        {
+            progress = null;
+            if (id == null)
+            {
+                return false;
+            }
+
+            lock (_gate)
+            {
+                Session session;
+                if (!_sessions.TryGetValue(id, out session))
+                {
+                    return false;
+                }
+
+                progress = Snapshot(id, session);
+                return true;
+            }
+        }
+
+        /// <summary>所有未完成会话的进度快照（接收端据此提示“长时间不齐”的会话）。</summary>
+        public IList<AssemblyProgress> GetInProgressSessions()
+        {
+            lock (_gate)
+            {
+                var list = new List<AssemblyProgress>(_sessions.Count);
+                foreach (KeyValuePair<string, Session> pair in _sessions)
+                {
+                    list.Add(Snapshot(pair.Key, pair.Value));
+                }
+
+                return list;
+            }
+        }
+
+        private static AssemblyProgress Snapshot(string id, Session session)
+        {
+            var missing = new List<int>();
+            for (int i = 0; i < session.Total; i++)
+            {
+                if (!session.Filled[i])
+                {
+                    missing.Add(i + 1);
+                }
+            }
+
+            return new AssemblyProgress
+            {
+                Id = id,
+                Name = session.Name,
+                ReceivedParts = session.Received,
+                TotalParts = session.Total,
+                MissingParts = missing.ToArray(),
+                LastUpdateUtc = session.LastUpdateUtc
+            };
+        }
+
         public AssemblyResult AddPart(EnvelopePart part)
         {
             if (part == null)
@@ -101,6 +160,7 @@ namespace ClipboardBridge.Core
                     session.Chunks[slot] = part.Data;
                     session.Filled[slot] = true;
                     session.Received++;
+                    session.LastUpdateUtc = DateTime.UtcNow;
 
                     if (session.Received < session.Total)
                     {
@@ -137,7 +197,8 @@ namespace ClipboardBridge.Core
                     OriginalSize = part.OriginalSize,
                     Chunks = new string[part.Total],
                     Filled = new bool[part.Total],
-                    Received = 0
+                    Received = 0,
+                    LastUpdateUtc = DateTime.UtcNow
                 };
 
                 fresh.Chunks[part.Index - 1] = part.Data;
@@ -304,6 +365,7 @@ namespace ClipboardBridge.Core
             public string[] Chunks;
             public bool[] Filled;
             public int Received;
+            public DateTime LastUpdateUtc;
         }
     }
 }

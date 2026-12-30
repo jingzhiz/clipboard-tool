@@ -5,7 +5,7 @@
 )
 
 # 剪贴桥单文件 standalone 冒烟（锁屏安全）：不读写真实剪贴板、不注入按键。
-# 预置发送端模式 + 不常用热键，避免占用 Ctrl+Alt+V；使用隔离的 CLIPBOARD_BRIDGE_DATA。
+# 预置发送端模式与新格式分块设置；使用隔离的 CLIPBOARD_BRIDGE_DATA。不触碰真实剪贴板与键盘。
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 if ([string]::IsNullOrWhiteSpace($Exe)) { $Exe = Join-Path $root 'artifacts\ClipboardBridge.exe' }
@@ -18,7 +18,9 @@ New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
 $settingsPath = Join-Path $dataDir 'settings.json'
 $initial = [ordered]@{
     mode = 'sender'
-    receiverHotkey = 'Ctrl+Alt+Shift+F11'
+    chunkThresholdMegabytes = 12
+    chunkPayloadChars = 2097152
+    autoRestoreOnReceive = $true
     autoPackFiles = $true
     autoPackImages = $true
     autoStart = $false
@@ -89,7 +91,11 @@ try {
     Check 'settings.json 仍存在' (Test-Path -LiteralPath $settingsPath)
     $saved = Get-Content -LiteralPath $settingsPath -Raw -Encoding utf8 | ConvertFrom-Json
     Check 'settings.json mode=sender 未被改写' ($saved.mode -eq 'sender')
-    Check 'settings.json receiverHotkey 未被改写' ($saved.receiverHotkey -eq 'Ctrl+Alt+Shift+F11')
+    Check 'settings.json chunkThresholdMegabytes 未被改写（自定义 12 MB 保留）' ($saved.chunkThresholdMegabytes -eq 12)
+Check 'settings.json chunkPayloadChars 未被改写（自定义 2 MB 保留）' ($saved.chunkPayloadChars -eq 2097152)
+Check 'settings.json autoRestoreOnReceive 保留' ($saved.autoRestoreOnReceive -eq $true)
+Check 'settings.json 不再写出已废弃的 receiverHotkey' ($null -eq $saved.PSObject.Properties['receiverHotkey'])
+Check 'settings.json 不再写出 chunkRepeatRounds' ($null -eq $saved.PSObject.Properties['chunkRepeatRounds'])
 
     # 第二实例（--startup）：按契约应静默快速退出，不弹框、不影响第一实例。
     $sw = [System.Diagnostics.Stopwatch]::StartNew()
