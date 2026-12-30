@@ -71,13 +71,13 @@ public static class EnvelopeCodec
   - 模式切换 `SwitchMode`、设置应用 `TryApplySettings`：规范化→保存→需要时 `_sender.Cancel(); OnReceiveProgress(null);`→同步开机启动→更新设置/托盘/气泡。
 - `SenderEngine`：构造 `(ClipboardAccess, Func<AppSettings>, BalloonCallback, Action<string>)`；公开 `IsSending`（`_current != null || _queue.Count > 0`）、`HasLastJob`、`LastJobName`、`HandleClipboard(uint)`、`Cancel()`、`NotifyExternalCopy()`、`ResendLast()`、`Dispose()`。每次写入都更新 `_clip.LastOwnSequence`；`OnChunkTimerTick` 发现 `platform.GetSequence() != _clip.LastOwnSequence` → `AbortForExternalCopy`。
 - `ReceiverEngine`：构造 `(ClipboardAccess, Func<AppSettings>, BalloonCallback balloon = null, Action onTransferCompleted = null, ReceiveProgressCallback progress = null, int stallWarnMs = DefaultStallWarnMs)`；公开 `HasCompleted`、`Latest`、`RecentTransfers`、`HasInProgress`、`HandleEnvelopeText(string)`、`CleanupOldReceived(bool)`、`PasteLatest()`、`Dispose()`。
-- `SettingsForm`：手写布局（无 Designer），单列卡片按模式显示（接收端：接收端+通用；发送端：发送端+分块+通用）。控件：模式分段选择；自动打包文件/文件夹、图片/截图；图片编码下拉、JPEG 质量、最大边；自动打包上限；自动分块发送、分块阈值 MB、每块大小 MB、只写纯文本信封、发送后还原本地剪贴板内容；收到后自动写回剪贴板、允许自动写回含可执行文件的文件包（不推荐）；开机自动启动、接收文件保留（3 天 / 1 周 / 1 个月）、接收目录只读显示；底部 `恢复默认` / `确定` / `取消`。`OnOkClick` 仅 `ResultSettings = CollectSettings()` 并 `DialogResult.OK`。
+- `SettingsForm`：手写布局（无 Designer），单列卡片按模式显示（接收端：接收端+通用；发送端：发送端+分块+通用）。**窗口尺寸取两套布局中较高的主体高度，两种模式同宽同高，切换方向不调用窗口缩放**（较短一侧留白；超过工作区时由 `_bodyScroll` 承接）；不使用 `WS_EX_COMPOSITED`/`WM_SETREDRAW` 挂起重绘（部分显卡环境下会在改尺寸后残留旧位图），布局完成后 `Invalidate(true); Update()` 一次。控件：模式分段选择；自动打包文件/文件夹、图片/截图；图片编码下拉、JPEG 质量、最大边；自动打包上限；自动分块发送、分块阈值 MB、每块大小 MB、只写纯文本信封、发送后还原本地剪贴板内容；收到后自动写回剪贴板、允许自动写回含可执行文件的文件包（不推荐）；开机自动启动、接收文件保留（3 天 / 1 周 / 1 个月）、接收目录只读显示；底部 `恢复默认` / `确定` / `取消`。`OnOkClick` 仅 `ResultSettings = CollectSettings()` 并 `DialogResult.OK`。托盘菜单 `Opening` 时刷新状态；最下方退出项文案 `关闭剪贴桥（退出）`；发送端自动打包图片/文件都关闭时启动/切模式不再弹“会自动打包”气泡。
 
 ### A.5 测试现状
 
 - Core：55 项（含 `Envelope.ThresholdOverloadChunksOnlyAboveThreshold`、设置升级/规范化）。
 - Native：7 项（4 项需要真实桌面自动跳过）。
-- QA：51 项（发送/接收/分块单遍/中断/取消/失败/自动还原/保留期/上下文/原生格式/设置面板模式卡片等，全部使用假剪贴板）。
+- QA：52 项（发送/接收/分块单遍/中断/取消/失败/自动还原/保留期/上下文/原生格式/设置面板模式卡片与两模式等高不缩放等，全部使用假剪贴板）。
 - 构建：`build.ps1` 串起 restore → build → Core/Native/QA 测试 → standalone 单文件 exe → `artifacts` 与 `release`。
 
 ---

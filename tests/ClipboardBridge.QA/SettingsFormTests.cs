@@ -38,6 +38,38 @@ namespace ClipboardBridge.QA
             }
         }
 
+        /// <summary>两种模式窗口等高等宽：来回切换不改变窗口或客户区尺寸，较短的一侧由主体留白/滚动承接。</summary>
+        public static void ModesShareSameWindowHeight()
+        {
+            using (var form = CreateShownForm(BridgeModes.Receiver))
+            {
+                Size receiverSize = form.ClientSize;
+                Application.DoEvents();
+
+                R.Field<UiSegmented>(form, "_modeSelector").SelectedIndex = 1;
+                Application.DoEvents();
+                Size senderSize = form.ClientSize;
+
+                Check.Equal(receiverSize.Width, senderSize.Width, "切到发送端后窗口宽度不应变化");
+                Check.Equal(receiverSize.Height, senderSize.Height, "切到发送端后窗口高度应与接收端一致（不随模式调整）");
+
+                R.Field<UiSegmented>(form, "_modeSelector").SelectedIndex = 0;
+                Application.DoEvents();
+                Check.Equal(receiverSize.Height, form.ClientSize.Height, "切回接收端后窗口高度不应变化");
+                Check.Equal(receiverSize.Width, form.ClientSize.Width, "切回接收端后窗口宽度不应变化");
+            }
+
+            // 直接以发送端打开时，初始高度也应是两种模式共用的那个高度。
+            using (var senderForm = CreateShownForm(BridgeModes.Sender))
+            {
+                Application.DoEvents();
+                Size senderInitial = senderForm.ClientSize;
+                R.Field<UiSegmented>(senderForm, "_modeSelector").SelectedIndex = 0;
+                Application.DoEvents();
+                Check.Equal(senderInitial.Height, senderForm.ClientSize.Height, "发送端初始高度应等于切到接收端后的高度");
+            }
+        }
+
         private static SettingsForm CreateShownForm(string mode)
         {
             var form = new SettingsForm(new AppSettings { Mode = mode });

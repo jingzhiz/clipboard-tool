@@ -143,7 +143,7 @@ namespace ClipboardBridge.App
             Log.Info("剪贴桥已启动（模式=" + _settings.Mode + "，--startup=" + startedByAutoStart + "）");
 
             // 启动气泡：当前模式。
-            ShowModeBalloon();
+            ShowModeBalloon(_settings.AutoPackImages);
         }
 
         // ==================================================================
@@ -212,7 +212,7 @@ namespace ClipboardBridge.App
             _resendItem = new ToolStripMenuItem("重发上一个文件");
             _openDirItem = new ToolStripMenuItem("打开接收目录");
             _settingsItem = new ToolStripMenuItem("设置...");
-            _exitItem = new ToolStripMenuItem("退出");
+            _exitItem = new ToolStripMenuItem("关闭剪贴桥（退出）");
 
             _senderItem.Click += (s, e) => SwitchMode(BridgeModes.Sender);
             _receiverItem.Click += (s, e) => SwitchMode(BridgeModes.Receiver);
@@ -224,6 +224,7 @@ namespace ClipboardBridge.App
 
             _menu = new ContextMenuStrip();
             ModernMenuStyler.Apply(_menu);
+            _menu.Opening += OnTrayMenuOpening;
             _menu.Items.AddRange(new ToolStripItem[]
             {
                 _senderItem,
@@ -236,6 +237,12 @@ namespace ClipboardBridge.App
                 new ToolStripSeparator(),
                 _exitItem
             });
+        }
+
+        /// <summary>菜单展开前刷新勾选/禁用状态，避免长时间运行后显示旧状态。</summary>
+        private void OnTrayMenuOpening(object sender, System.ComponentModel.CancelEventArgs e)
+        {
+            UpdateTrayState();
         }
 
         private void UpdateTrayState()
@@ -265,6 +272,12 @@ namespace ClipboardBridge.App
 
                 _resendItem.Text = hasLast ? "重发上一个文件（" + lastName + "）" : "重发上一个文件";
                 _resendItem.Enabled = hasLast;
+
+                if (_exitItem != null)
+                {
+                    _exitItem.Text = "关闭剪贴桥（退出）";
+                    _exitItem.Visible = true;
+                }
             }
             catch (Exception ex)
             {
@@ -410,11 +423,15 @@ namespace ClipboardBridge.App
             }
         }
 
-        private void ShowModeBalloon()
+        private void ShowModeBalloon(bool autoPackImages = true)
         {
             if (_settings.Mode == BridgeModes.Sender)
             {
-                ShowBalloon("发送端：复制图片/文件会自动打包成信封", ToolTipIcon.Info, 3000);
+                // 发送开关全部关闭时不提示“会自动打包”，避免和实际行为矛盾。
+                if (autoPackImages || _settings.AutoPackFiles)
+                {
+                    ShowBalloon("发送端：复制图片/文件会自动打包成信封", ToolTipIcon.Info, 3000);
+                }
             }
             else
             {
@@ -461,7 +478,7 @@ namespace ClipboardBridge.App
             }
 
             UpdateTrayState();
-            ShowModeBalloon();
+            ShowModeBalloon(candidate.AutoPackImages);
             Log.Info(switchingToReceiver ? "已切换到接收端模式" : "已切换到发送端模式");
         }
 
@@ -600,7 +617,7 @@ namespace ClipboardBridge.App
 
             if (modeChanged)
             {
-                ShowModeBalloon();
+                ShowModeBalloon(candidate.AutoPackImages);
             }
 
             if (autoStartFailed)

@@ -81,53 +81,19 @@ namespace ClipboardBridge.App
         [DllImport("dwmapi.dll")]
         private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
-        [DllImport("user32.dll")]
-        private static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
-
-        private const int WM_SETREDRAW = 0x000B;
-
-        /// <summary>
-        /// 批量改布局时挂起重绘：期间多次显隐卡片、改表格尺寸、改窗口大小都不会中途把半成品画出来，
-        /// 结束后统一失效并重绘一次。仅当窗体已显示且句柄存在时生效。
-        /// </summary>
-        private int _redrawSuspendDepth;
-
-        private void RunWithRedrawSuspended(Action action)
+        // 注意：不要给窗体用 WS_EX_COMPOSITED，也尽量不要用 WM_SETREDRAW 挂起整窗重绘。
+        // 实测在部分 Windows/显卡环境下，切换模式改变窗体高度后，离屏合成层会把窗体的旧位图
+        // 留在新区域，导致窗口下半部分一直透出桌面内容。改用普通重绘（双缓冲子控件 + 一次布局完成后统一失效）。
+        private void RepaintImmediately()
         {
-            if (action == null)
+            if (!IsHandleCreated || !Visible)
             {
                 return;
             }
 
-            bool canSuspend = IsHandleCreated && Visible;
-            bool outermost = canSuspend && _redrawSuspendDepth == 0;
-            if (outermost)
-            {
-                SendMessage(Handle, WM_SETREDRAW, IntPtr.Zero, IntPtr.Zero);
-            }
-
-            if (canSuspend)
-            {
-                _redrawSuspendDepth++;
-            }
-
-            try
-            {
-                action();
-            }
-            finally
-            {
-                if (canSuspend)
-                {
-                    _redrawSuspendDepth--;
-                    if (outermost)
-                    {
-                        SendMessage(Handle, WM_SETREDRAW, new IntPtr(1), IntPtr.Zero);
-                        Invalidate(true);
-                        Update();
-                    }
-                }
-            }
+            // 整窗失效后同步 Update：把新布局一次画完，不在下一次 WM_PAINT 前留下半成品。
+            Invalidate(true);
+            Update();
         }
 
         [ComImport]
@@ -188,7 +154,6 @@ namespace ClipboardBridge.App
             {
                 CreateParams cp = base.CreateParams;
                 cp.ClassStyle |= 0x20000; // CS_DROPSHADOW：无边框窗口也带系统投影（Win10 可用）
-                cp.ExStyle |= 0x02000000; // WS_EX_COMPOSITED：整个窗口连同所有子控件先离屏合成再一次性呈现，消除布局/显隐/改尺寸时逐个子控件重绘造成的闪烁
                 return cp;
             }
         }
@@ -1004,6 +969,40 @@ namespace ClipboardBridge.App
             UpdateCardHeight(_generalCard, _generalContent);
         }
 
+        /// <summary>
+        /// 两种模式共用同一窗口高度：按当前宽度取接收端/发送端两套布局中较高的内容高度。
+        /// 切换方向只改变主体里显示哪些卡片，不改变窗口高度；较短的一侧留白，较长的一侧
+        /// 如果超过工作区则由主体滚动条承接。
+        /// </summary>
+        private int MeasureTallestBodyHeight(bool sender)
+        {
+            int current = MeasureModeBodyHeight(sender);
+            int other = MeasureModeBodyHeight(!sender);
+
+            // 测量另一模式时临时改过卡片显隐，这里按当前选中模式恢复（同一同步调用内完成，不会画到屏幕）。
+            ApplyModeCards(sender);
+            _cardsGrid.PerformLayout();
+            _body.PerformLayout();
+
+            return Math.Max(current, other);
+        }
+
+        private int MeasureModeBodyHeight(bool sender)
+        {
+            ApplyModeCards(sender);
+            _cardsGrid.PerformLayout();
+            _body.PerformLayout();
+            return _body.Height > 0 ? _body.Height : _body.PreferredSize.Height;
+        }
+
+        /// <summary>按模式显示对应卡片（不包含重新布局/重绘，供布局流程和测量复用）。</summary>
+        private void ApplyModeCards(bool sender)
+        {
+            ShowCard(_receiverCard, !sender);
+            ShowCard(_senderCard, sender);
+            ShowCard(_advancedCard, sender);
+        }
+
         private void ApplyWindowSize(bool center)
         {
             try
@@ -1028,7 +1027,7 @@ namespace ClipboardBridge.App
                 _body.PerformLayout();
 
                 int chrome = _titleBar.Height + _footer.Height;
-                int contentHeight = _body.Height > 0 ? _body.Height : _body.PreferredSize.Height;
+                int contentHeight = MeasureTallestBodyHeight(_modeSelector.SelectedIndex == 1);
                 int targetHeight = Math.Min(chrome + contentHeight + 1, maxHeight);
                 if (targetHeight < 360)
                 {
@@ -1115,15 +1114,7 @@ namespace ClipboardBridge.App
             }
 
             // 若提示文字在（高 DPI）情况下换行导致高度变化，则重算卡片高度，必要时由主体滚动条承接。
-            if (!_loading && IsHandleCreated && Visible)
-            {
-                RunWithRedrawSuspended(() =>
-                {
-                    UpdateCalloutWidths();
-                    UpdateCardHeights();
-                    _body.PerformLayout();
-                });
-            }
+            LayoutBodyNow();
         }
 
         /// <summary>切换模式：更新副标题，并只显示当前模式相关的卡片（接收端：接收端 + 通用；发送端：发送端 + 分块 + 通用）。</summary>
@@ -1137,29 +1128,39 @@ namespace ClipboardBridge.App
             bool sender = _modeSelector.SelectedIndex == 1;
             _heroSubtitle.Text = sender ? SenderModeDescription : ReceiverModeDescription;
 
-            if (!_loading && IsHandleCreated && Visible)
+            if (_loading)
             {
-                // 卡片数量变化后重新测量：窗口高度随之收缩/展开，内容仍超出时由主体滚动条承接。
-                // 整段操作合并到一次重绘里，避免中途各个“半成品”布局被画到屏幕上。
-                // 注意：这里不能用 SuspendLayout——ApplyWindowSize 内部依赖 PerformLayout 的即时测量结果，
-                // 只挂起重绘（WM_SETREDRAW）即可，布局仍按原顺序同步完成。
-                RunWithRedrawSuspended(() =>
-                {
-                    ShowCard(_receiverCard, !sender);
-                    ShowCard(_senderCard, sender);
-                    ShowCard(_advancedCard, sender);
-                    UpdateCalloutWidths();
-                    UpdateCardHeights();
-                    _body.PerformLayout();
-                    ApplyWindowSize(false);
-                    _bodyScroll.AutoScrollPosition = Point.Empty;
-                });
+                ApplyModeCards(sender);
+                return;
             }
-            else
+
+            // 卡片数量变化后重新测量：窗口高度随之收缩/展开，内容仍超出时由主体滚动条承接。
+            // 所有布局（显隐、宽度、高度、滚动位置）做完后只失效/重绘一次，避免把中间态画到屏幕上。
+            LayoutModeChange(sender);
+        }
+
+        private void LayoutModeChange(bool sender)
+        {
+            ApplyModeCards(sender);
+            LayoutBodyNow(false);
+            ApplyWindowSize(false);
+            _bodyScroll.AutoScrollPosition = Point.Empty;
+            _cardsGrid.PerformLayout();
+            _body.PerformLayout();
+            _bodyScroll.PerformLayout();
+            RepaintImmediately();
+        }
+
+        /// <summary>当前布局未显示时只测量不重绘；显示后统一安排一次整窗重绘。</summary>
+        private void LayoutBodyNow(bool repaint = true)
+        {
+            UpdateCalloutWidths();
+            UpdateCardHeights();
+            _cardsGrid.PerformLayout();
+            _body.PerformLayout();
+            if (repaint && !_loading)
             {
-                ShowCard(_receiverCard, !sender);
-                ShowCard(_senderCard, sender);
-                ShowCard(_advancedCard, sender);
+                RepaintImmediately();
             }
         }
 

@@ -100,6 +100,7 @@ namespace ClipboardBridge.QA
                 runner.Run("Context.ApplyingSettingsPersistsInSenderMode", ContextTests.ApplyingSettingsPersistsInSenderMode);
                 runner.Run("Context.PacksPngOnlySnipasteClipboard", ContextTests.ContextPacksPngOnlySnipasteClipboard);
                 runner.Run("SettingsForm.CardsFollowSelectedMode", SettingsFormTests.CardsFollowSelectedMode);
+                runner.Run("SettingsForm.ModesShareSameWindowHeight", SettingsFormTests.ModesShareSameWindowHeight);
                 return runner.Summarize();
             }
             catch (Exception ex)
