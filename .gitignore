@@ -1,14 +1,10 @@
-# meow-memory local database (do not commit)
-.dsh-meow/
-
-# local build toolchain / build outputs
+# Local-only toolchains, scratch outputs and meow-memory database (never commit).
 .tools/
-**/bin/
-**/obj/
-.vs/
-*.user
-*.suo
-TestResults/
-artifacts/
 .tmp/
 .tmp-tests/
+artifacts/
+.dsh-meow/
+
+# Generic compiled outputs from local helper tools.
+**/bin/
+**/obj/

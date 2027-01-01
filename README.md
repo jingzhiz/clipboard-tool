@@ -16,7 +16,7 @@
 - 图片编码可选 **自动 / PNG / JPEG**，可设 JPEG 质量与最大边长。
 - **即改即存**的设置窗口：900×640、左侧分类、发送端与接收端同高切换；无「确定 / 取消」，保存失败自动回滚。
 - 开机自启、单实例（再次启动唤起设置窗）、接收文件保留期清理、日志轮转。
-- 协议与旧版 C# 实现互通（`@@XCB1|` 信封）。
+- 保持 `@@XCB1|` 文本信封协议兼容（用于与 1.0.0 等既有实现互通）。
 
 ## 技术栈
 
@@ -25,7 +25,8 @@
 - **核心**：`clip-core` 纯 Rust 库（信封、组装、ZIP、图片、设置、收发引擎）
 - **平台层**：Windows Win32 剪贴板 API（`windows-sys`）/ macOS AppKit `NSPasteboard`（`objc2`，Beta）
 - **打包**：Windows NSIS（含离线 WebView2 安装器）；macOS `.app` / `.dmg`（Beta，未签名）
-- **旧版**：C# / .NET Framework 4.8 WinForms，保留在 `src/` 与 `release/`
+
+仓库当前只包含 **Tauri 2 V2 实现**。1.0.0 的 C# / WinForms 源码、二进制、构建脚本及旧 QA 工具已从当前树移除，仅保留于 Git 历史与 [`CHANGELOG.md`](CHANGELOG.md)；历史协议向量仍保存在 `clip-core` 测试夹具中用于回归。
 
 ## 使用指引
 
@@ -59,7 +60,7 @@
 ### 注意事项
 
 - 信封是 **gzip + Base64 编码，不是加密**；跨网通道及审计能看到内容。
-- 旧版 C# 程序与新版 Tauri 程序 **不要同时运行**（都会监听剪贴板并写同一个 `settings.json`）。
+- 不要同时运行多个会监听剪贴板或共用同一 `settings.json` 的桥接程序。
 - 接收文件默认保留 3 天（可设 7 天 / 30 天）；最近 10 次接收在进程内保留。
 
 ## 本地开发
@@ -91,10 +92,15 @@ npm test                # 前端纯逻辑单测（Vitest）
 npm run build           # tsc 类型检查 + Vite 生产构建
 cd src-tauri
 cargo test --workspace  # clip-core + 平台纯逻辑 + 壳层单测
-cargo test -p clip-core # 核心协议/归档/设置/收发状态机 + C# golden 对照
+cargo test -p clip-core # 核心协议/归档/设置/收发状态机 + 冻结 golden 向量回归
 ```
 
-真实 Windows 桌面 E2E（真剪贴板、旧 C# 对拍、发送/接收）见 [`docs/tauri/E2E_TAURI.md`](docs/tauri/E2E_TAURI.md)。
+真实 Windows 桌面 E2E（真剪贴板、V2 `qa_oracle` 往返核对、发送/接收）见 [`docs/tauri/E2E_TAURI.md`](docs/tauri/E2E_TAURI.md)。E2E 只依赖已构建的 V2 应用与 `clip-core` 的 `qa_oracle` 示例：
+
+```powershell
+cd desktop/src-tauri
+cargo build -p clip-core --example qa_oracle --offline
+```
 
 ### 项目结构
 
@@ -103,21 +109,23 @@ desktop/                              Tauri 2 桌面实现
   src/                                TypeScript 前端（设置窗 / 进度浮窗 / toast）
   src-tauri/src/                      Tauri 壳层（窗口、托盘、IPC、actor、日志）
   src-tauri/crates/clip-core/         平台无关核心（协议 / 归档 / 图片 / 设置 / 收发引擎）
+    examples/qa_oracle.rs             E2E 使用的协议适配器（JSON ↔ clip-core 公共 API）
+    tests/golden.rs + tests/fixtures/ 冻结的协议 golden 向量回归
   src-tauri/crates/clip-platform-windows/  Windows 剪贴板平台层
   src-tauri/crates/clip-platform-macos/    macOS 剪贴板平台层
-docs/tauri/                           设计方案与原型（PRD / 技术方案 / 测试 / UI / 原型）
-qa/golden/                            C# golden 向量生成器与旧→新校验器
+docs/tauri/                           设计文档、原型、截图与验收证据
+qa/e2e-tauri.ps1                      Windows 真实剪贴板桌面 E2E
+.github/workflows/ci.yml              Windows / macOS 持续集成
 CHANGELOG.md                          版本变更记录
-src/ tests/ build.ps1 release/        旧版 C# 实现（v1，保留归档）
 ```
 
 ### 进一步阅读
 
-- [`docs/tauri/TECH_PLAN.md`](docs/tauri/TECH_PLAN.md)：架构、协议对照、平台适配、IPC 与构建
+- [`docs/tauri/TECH_PLAN.md`](docs/tauri/TECH_PLAN.md)：架构、协议对照、平台适配、IPC 与构建（规划设计稿，实际实现以 `desktop/` 为准）
 - [`docs/tauri/UI_DESIGN.md`](docs/tauri/UI_DESIGN.md) 与 [`docs/tauri/prototype/`](docs/tauri/prototype/)：界面设计与可交互原型
 - [`docs/tauri/APP_IPC.md`](docs/tauri/APP_IPC.md)：壳层命令与事件契约
 - [`docs/tauri/DEV_API.md`](docs/tauri/DEV_API.md)：`clip-core` 对外 API、平台 trait 与调用示例
-- [`docs/tauri/GOLDEN.md`](docs/tauri/GOLDEN.md)：C# golden 向量与旧→新互操作校验
+- [`docs/tauri/GOLDEN.md`](docs/tauri/GOLDEN.md)：冻结 golden 向量、Rust 回归测试与协议兼容性差异
 - [`docs/tauri/E2E_TAURI.md`](docs/tauri/E2E_TAURI.md)：Windows 真实桌面 E2E 的使用、覆盖范围与最近一次实测结果
 - [`CHANGELOG.md`](CHANGELOG.md)：版本变更记录
 

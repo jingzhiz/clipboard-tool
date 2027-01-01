@@ -1,5 +1,7 @@
 # 剪贴桥 ClipboardBridge（Tauri 2 重构）产品需求文档（PRD）
 
+> **历史规划文档（2027-01-01 仓库清理后注）**：本文是 V2 重构启动阶段的产品方案，保留用于追溯需求与取舍。文中引用的 `docs/CONTRACTS.md`、`src/ClipboardBridge.*` 等 1.0.0 C# 路径与文件已从当前代码树移除（可在 Git 历史 `0c7c23e`/`c08e888` 查阅），不再作为可运行代码或现状描述。当前实现、使用方式与验收证据以 [`README.md`](../../README.md)、[`DEV_API.md`](DEV_API.md)、[`E2E_TAURI.md`](E2E_TAURI.md) 为准。
+
 - 版本：v1.0-draft（待 lead 汇总评审）　日期：2026-12-30　编写：产品（product）
 - 事实依据：`docs/CONTRACTS.md`「A. 实现现状（v2）」（commit c08e888）、`README.md`、`src/ClipboardBridge.App/SettingsForm.cs`、`BridgeApplicationContext.cs`、`SenderEngine.cs`、`ReceiverEngine.cs`、`src/ClipboardBridge.Core/AppSettings.cs`、`SettingsStore.cs`。该文件 v1 历史稿（全局热键、自动粘贴、轮播重发等）已作废，不作依据。
 - 当前阶段（M0）：只出原型与方案，不写生产代码、不改现有源码。本文的 P0/P1 是 M1/M2 的实现与验收依据。

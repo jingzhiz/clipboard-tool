@@ -1,5 +1,7 @@
 # 剪贴桥 ClipboardBridge · Tauri 桌面 UI 设计方案
 
+> **历史规划文档（2027-01-01 仓库清理后注）**：本文与 `prototype/`、`screenshots/` 记录 V2 的视觉设计与本地原型，保留用于追溯设计来源。文中引用的 1.0.0 C# 文件（`SettingsForm.cs`、`CONTRACTS.md` 等）已从当前代码树移除；标注 JSON 里的旧实现来源是历史出处，不是构建依赖。当前可运行界面在 `desktop/src/`，交互契约见 [`APP_IPC.md`](APP_IPC.md)。
+
 > 阶段：原型定稿（只含原型与方案，不改生产源码） · 方向 A「纸桥 / Paper Bridge」  
 > 范围：设置窗口（发送端 / 接收端）、托盘菜单、接收进度浮窗、气泡/通知、首次启动与空状态策略  
 > 配套文件：[原型总览](prototype/index.html) · [静态原型](prototype/) · [PNG 截图](screenshots/) · [业务标注](prototype/annotations.json)

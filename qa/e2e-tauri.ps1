@@ -4,8 +4,11 @@
 Real Windows desktop smoke test for the new Tauri ClipboardBridge (sender + receiver).
 
 .DESCRIPTION
-Uses an isolated CLIPBOARD_BRIDGE_DATA directory, real WinForms clipboard calls, the
-old C# Core (as an independent encoder/oracle) and the already-built golden CLI.
+Uses an isolated CLIPBOARD_BRIDGE_DATA directory, real WinForms clipboard calls and
+the V2 Rust `qa_oracle` example (a thin JSON adapter over `clip-core`) to generate
+receiver fixtures and independently decode sender output through the same public
+core API used by the app. It is a V2 round-trip/self-check, not a second protocol
+implementation. Frozen cross-version golden vectors live in `cargo test`.
 The script never launches a replacement app and does not modify source files.
 
 The Tauri v2 contract says a SENDER NEVER PACKS PLAIN TEXT (S3). Therefore S-01
@@ -17,6 +20,7 @@ Run qa/E2E_TAURI.md for prerequisites, examples and limitations.
 [CmdletBinding()]
 param(
     [string]$Exe = '',
+    [string]$OracleExe = '',
     [string]$DataDir = '',
     [switch]$SkipIfMissing,
     [switch]$KeepData,
@@ -33,7 +37,7 @@ $ProgressPreference = 'SilentlyContinue'
 
 # ---------------------------------------------------------------------------
 # Relaunch into Windows PowerShell 5.1 STA before touching WinForms/clipboard.
-# The old Core is a net48 assembly and is loaded from bytes in that host.
+# Windows PowerShell 5.1 -STA is required for WinForms clipboard APIs.
 # ---------------------------------------------------------------------------
 $apartment = [System.Threading.Thread]::CurrentThread.GetApartmentState()
 if ($PSVersionTable.PSEdition -ne 'Desktop' -or $apartment -ne [System.Threading.ApartmentState]::STA) {
@@ -42,7 +46,7 @@ if ($PSVersionTable.PSEdition -ne 'Desktop' -or $apartment -ne [System.Threading
         throw 'This E2E script needs Windows PowerShell 5.1 (powershell.exe) on Windows.'
     }
     $forward = @()
-    foreach ($key in @('Exe', 'DataDir', 'SkipIfMissing', 'KeepData', 'IncludeImage', 'IncludeChunked',
+    foreach ($key in @('Exe', 'OracleExe', 'DataDir', 'SkipIfMissing', 'KeepData', 'IncludeImage', 'IncludeChunked',
                        'StopExisting', 'CleanDataDir', 'StartupTimeoutSec', 'StepTimeoutSec')) {
         if (-not $PSBoundParameters.ContainsKey($key)) { continue }
         $value = $PSBoundParameters[$key]
@@ -76,7 +80,6 @@ $script:BridgeProc = $null
 $script:ClipboardSnapshot = $null
 $script:ClipboardSnapshotTaken = $false
 $script:RestoreWarning = $null
-$script:CoreLoaded = $false
 $script:AutoDataDir = $false
 $script:Chinese = [string][char[]]@(0x6D4B, 0x8BD5)
 $script:Emoji = [char]::ConvertFromUtf32(0x1F680)
@@ -109,27 +112,17 @@ $script:ExePath = if ($Exe) {
     Join-Path $script:RepoRoot 'desktop\src-tauri\target\debug\clipboardbridge.exe'
 }
 
-$script:GoldenDll = Join-Path $PSScriptRoot 'golden\bin\Release\net8.0\ClipboardBridge.Golden.dll'
-$script:CoreDll = Find-FirstExistingPath @(
-    (Join-Path $script:RepoRoot 'src\ClipboardBridge.Core\bin\Release\net48\ClipboardBridge.Core.dll'),
-    (Join-Path $script:RepoRoot 'src\ClipboardBridge.Core\bin\Debug\net48\ClipboardBridge.Core.dll'),
-    (Join-Path $script:RepoRoot 'src\ClipboardBridge.App\bin\Release\net48\ClipboardBridge.Core.dll'),
-    (Join-Path $script:RepoRoot 'src\ClipboardBridge.App\bin\Debug\net48\ClipboardBridge.Core.dll')
-)
-
-$dotnetCmd = Get-Command dotnet.exe -ErrorAction SilentlyContinue
-$script:DotnetPath = if ($dotnetCmd) { $dotnetCmd.Source } else {
-    Find-FirstExistingPath @(
-        (Join-Path $env:LOCALAPPDATA 'Microsoft\dotnet\dotnet.exe'),
-        (Join-Path $env:ProgramFiles 'dotnet\dotnet.exe')
-    )
+$script:OracleExePath = if ($OracleExe) {
+    Resolve-InputPath $OracleExe
+} else {
+    Join-Path $script:RepoRoot 'desktop\src-tauri\target\debug\examples\qa_oracle.exe'
 }
 
 $missing = @()
 if (-not (Test-Path -LiteralPath $script:ExePath -PathType Leaf)) { $missing += "app exe: $($script:ExePath)" }
-if (-not $script:CoreDll) { $missing += 'old C# Core DLL (build ClipboardBridge.Core Release/net48)' }
-if (-not (Test-Path -LiteralPath $script:GoldenDll -PathType Leaf)) { $missing += "golden verifier DLL: $($script:GoldenDll) (dotnet build qa/golden -c Release)" }
-if (-not $script:DotnetPath) { $missing += '.NET host (dotnet.exe)' }
+if (-not (Test-Path -LiteralPath $script:OracleExePath -PathType Leaf)) {
+    $missing += "qa_oracle.exe: $($script:OracleExePath) (build with: cargo build -p clip-core --example qa_oracle --offline)"
+}
 if ($missing.Count -gt 0) {
     if ($SkipIfMissing) {
         Write-Host ('SKIP: missing prerequisites: ' + ($missing -join '; '))
@@ -255,9 +248,9 @@ function Write-FinalReport {
     $lines.Add('ClipboardBridge Tauri desktop E2E report')
     $lines.Add("GeneratedLocal={0}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz'))
     $lines.Add("Exe=$($script:ExePath)")
+    $lines.Add("OracleExe=$($script:OracleExePath)")
     $lines.Add("DataDir=$($script:DataDir)")
-    $lines.Add("GoldenDll=$($script:GoldenDll)")
-    $lines.Add("CoreDll=$($script:CoreDll)")
+    $lines.Add('Oracle=clip-core/qa_oracle (V2 encode/assemble self-check; frozen golden vectors are covered by cargo test)')
     $lines.Add("Options: Image=$IncludeImage Chunked=$IncludeChunked")
     $lines.Add("Total=$($script:Results.Count) Passed=$passed Failed=$failed")
     $lines.Add('')
@@ -448,23 +441,8 @@ function Restore-ClipboardSnapshot {
 }
 
 # ---------------------------------------------------------------------------
-# Envelope / old C# Core / golden helpers
+# Envelope / V2 clip-core QA oracle helpers
 # ---------------------------------------------------------------------------
-function Initialize-Core {
-    if ($script:CoreLoaded) { return }
-    [void][System.Reflection.Assembly]::Load([System.IO.File]::ReadAllBytes($script:CoreDll))
-    $script:CoreLoaded = $true
-}
-
-function New-TransferPackage {
-    param([ValidateSet('Text', 'Image')][string]$KindType, [string]$Name, [byte[]]$Payload)
-    $pkg = New-Object ClipboardBridge.Core.TransferPackage
-    $pkg.Kind = [ClipboardBridge.Core.TransferKind]$KindType
-    $pkg.Name = $Name
-    $pkg.Payload = $Payload
-    return $pkg
-}
-
 function Get-EnvelopeHeader {
     param([string]$Text)
     if (-not $Text) { return $null }
@@ -478,56 +456,33 @@ function Get-EnvelopeHeader {
     }
 }
 
-function ConvertFrom-EnvelopeText {
-    param([string]$Text)
-    $part = $null
-    $parseError = ''
-    if (-not [ClipboardBridge.Core.EnvelopeCodec]::TryParse($Text, [ref]$part, [ref]$parseError)) {
-        throw "Old C# TryParse rejected envelope: $parseError"
-    }
-    return $part
-}
-
-function Invoke-EncodeParts {
-    param($Package, [int]$MaxPayloadChars = 0, [int]$ThresholdChars = 0)
-    # EncodeParts returns List<string>. Copy it to a real string[] and stop the
-    # PowerShell pipeline from treating the list as one scalar object.
-    # The two-argument overload only chunks above its built-in 10 MB threshold.
-    # Receiver fixtures use the three-argument overload to force several parts
-    # with a small threshold (otherwise a few-hundred-byte text is always N=1).
-    if ($ThresholdChars -gt 0) {
-        $encoded = [ClipboardBridge.Core.EnvelopeCodec]::EncodeParts($Package, $ThresholdChars, $MaxPayloadChars)
-    }
-    else {
-        $encoded = [ClipboardBridge.Core.EnvelopeCodec]::EncodeParts($Package, $MaxPayloadChars)
-    }
-    $result = New-Object 'System.Collections.Generic.List[string]'
-    foreach ($item in $encoded) { $result.Add([string]$item) }
-    return ,$result.ToArray()
-}
-
-function Invoke-GoldenVerify {
-    param([string]$Kind, [string]$Name, [byte[]]$PayloadBytes, [string[]]$Parts)
-    $manifest = [ordered]@{
-        exports = @(
-            [ordered]@{
-                id = 'e2e-tauri'
-                kind = $Kind
-                name = $Name
-                payloadBase64 = [Convert]::ToBase64String($PayloadBytes)
-                parts = @($Parts)
-            }
-        )
-    }
-    $json = $manifest | ConvertTo-Json -Depth 6 -Compress
-    $path = Join-Path $script:VerifyDir ("verify-{0}.json" -f [guid]::NewGuid().ToString('N'))
-    [System.IO.File]::WriteAllText($path, $json, $script:Utf8NoBom)
-    $output = & $script:DotnetPath $script:GoldenDll 'verify' $path 2>&1 | Out-String
+function Invoke-QaOracle {
+    param([ValidateSet('encode', 'pack-encode', 'inspect')][string]$Command, [hashtable]$Request)
+    $tag = [guid]::NewGuid().ToString('N')
+    $inPath = Join-Path $script:VerifyDir ("oracle-$tag-in.json")
+    $outPath = Join-Path $script:VerifyDir ("oracle-$tag-out.json")
+    $json = $Request | ConvertTo-Json -Depth 8 -Compress
+    [System.IO.File]::WriteAllText($inPath, $json, $script:Utf8NoBom)
+    $output = & $script:OracleExePath $Command $inPath $outPath 2>&1 | Out-String
     $code = $LASTEXITCODE
     if ($code -ne 0) {
-        throw "Old C# golden verifier failed (exit $code): $(($output).Trim())"
+        throw "V2 qa_oracle $Command failed (exit $code): $(($output).Trim())"
     }
-    return (($output).Trim())
+    if (-not (Test-Path -LiteralPath $outPath -PathType Leaf)) {
+        throw "V2 qa_oracle $Command wrote no output: $(($output).Trim())"
+    }
+    $raw = [System.IO.File]::ReadAllText($outPath, [System.Text.Encoding]::UTF8)
+    return ($raw | ConvertFrom-Json)
+}
+
+function Get-OracleParts {
+    param($OracleResult)
+    return @($OracleResult.parts | ForEach-Object { [string]$_ })
+}
+
+function Invoke-OracleInspect {
+    param([string[]]$Parts)
+    return (Invoke-QaOracle -Command 'inspect' -Request @{ parts = @($Parts) })
 }
 
 function Get-Sha256Hex {
@@ -591,29 +546,24 @@ function Assert-ZipMatchesFiles {
 
 function Assert-SentFilePackage {
     param($Group, [string[]]$SourceFiles, [string]$ExpectedName)
-    $asm = New-Object ClipboardBridge.Core.EnvelopeAssembler
-    $last = $null
-    foreach ($raw in $Group.Parts) {
-        $part = ConvertFrom-EnvelopeText ([string]$raw)
-        $last = $asm.AddPart($part)
+    $pkg = Invoke-OracleInspect -Parts ([string[]]@($Group.Parts))
+    if ($pkg.id -cne [string]$Group.Id) {
+        throw "Sender package id mismatch: expected '$($Group.Id)', got '$($pkg.id)'."
     }
-    if ($null -eq $last -or -not $last.Complete -or $null -eq $last.Package) {
-        throw 'Old C# assembler did not reach Complete for sender output.'
+    if ($pkg.kind -cne 'F') {
+        throw "Sender package kind mismatch: expected F, got $($pkg.kind)."
     }
-    $pkg = $last.Package
-    if ($pkg.Kind -ne [ClipboardBridge.Core.TransferKind]::Files) {
-        throw "Sender package kind mismatch: expected Files, got $($pkg.Kind)."
+    if ($pkg.name -cne $ExpectedName) {
+        throw "Sender package name mismatch: expected '$ExpectedName', got '$($pkg.name)'."
     }
-    if ($pkg.Name -cne $ExpectedName) {
-        throw "Sender package name mismatch: expected '$ExpectedName', got '$($pkg.Name)'."
+    if ([int]$pkg.receivedParts -ne [int]$Group.Total) {
+        throw "Sender package part count mismatch: expected $($Group.Total), got $($pkg.receivedParts)."
     }
-    $zipBytes = [byte[]]$pkg.Payload
+    $zipBytes = [Convert]::FromBase64String([string]$pkg.payloadBase64)
     $entryCount = Assert-ZipMatchesFiles $zipBytes $SourceFiles
-    $verifyText = Invoke-GoldenVerify -Kind 'F' -Name $ExpectedName -PayloadBytes $zipBytes -Parts $Group.Parts
     return [pscustomobject]@{
         Payload = $zipBytes
         Entries = $entryCount
-        Verify = $verifyText
     }
 }
 
@@ -945,7 +895,7 @@ function Send-FilesCase {
     $group = Wait-EnvelopeGroup -Kind 'F' -TimeoutSec $StepTimeoutSec
     $verified = Assert-SentFilePackage -Group $group -SourceFiles $paths -ExpectedName $ExpectedName
     [void](Wait-NativeFilesRestored -OriginalPaths $paths -TimeoutSec 8)
-    return "id=$($group.Id) blocks=$($group.Total) name='$ExpectedName' zip=$($verified.Payload.Length)B entries=$($verified.Entries) csharpGolden=OK nativeRestore=OK"
+    return "id=$($group.Id) blocks=$($group.Total) name='$ExpectedName' zip=$($verified.Payload.Length)B entries=$($verified.Entries) coreRoundtrip=OK nativeRestore=OK"
 }
 
 function Send-ImageCase {
@@ -956,29 +906,20 @@ function Send-ImageCase {
     }
     finally { $bmp.Dispose() }
     $group = Wait-EnvelopeGroup -Kind 'I' -TimeoutSec $StepTimeoutSec
-    $asm = New-Object ClipboardBridge.Core.EnvelopeAssembler
-    $last = $null
-    foreach ($raw in $group.Parts) {
-        $part = ConvertFrom-EnvelopeText ([string]$raw)
-        $last = $asm.AddPart($part)
-    }
-    if ($null -eq $last -or -not $last.Complete -or $null -eq $last.Package) {
-        throw 'Old C# assembler did not reach Complete for sender image output.'
-    }
-    $pkg = $last.Package
-    if ($pkg.Kind -ne [ClipboardBridge.Core.TransferKind]::Image) { throw "Sender package kind mismatch: $($pkg.Kind)." }
-    $payload = [byte[]]$pkg.Payload
+    $pkg = Invoke-OracleInspect -Parts ([string[]]@($group.Parts))
+    if ($pkg.id -cne [string]$group.Id) { throw "Sender image package id mismatch: expected '$($group.Id)', got '$($pkg.id)'." }
+    if ($pkg.kind -cne 'I') { throw "Sender package kind mismatch: $($pkg.kind)." }
+    $payload = [Convert]::FromBase64String([string]$pkg.payloadBase64)
     $info = Get-ImageBytesInfo -Bytes $payload
     if ($info.Width -ne 96 -or $info.Height -ne 64) {
         throw "Sender image dimensions changed: got $($info.Width)x$($info.Height), expected 96x64."
     }
-    $verify = Invoke-GoldenVerify -Kind 'I' -Name $pkg.Name -PayloadBytes $payload -Parts $group.Parts
     [void](Wait-Until -TimeoutSec 8 -Description 'sender restored native bitmap after ~1.5 s' -Condition {
         $hasImg = Get-ClipboardHasImageSafe
         $txt = Get-ClipboardTextSafe
         return ($hasImg -and $null -eq (Get-EnvelopeHeader ([string]$txt)))
     })
-    return "id=$($group.Id) blocks=$($group.Total) image=$($info.Kind) $($info.Width)x$($info.Height) payload=$($payload.Length)B name='$($pkg.Name)' csharpGolden=OK nativeImageRestore=OK"
+    return "id=$($group.Id) blocks=$($group.Total) image=$($info.Kind) $($info.Width)x$($info.Height) payload=$($payload.Length)B name='$($pkg.name)' coreRoundtrip=OK nativeImageRestore=OK"
 }
 
 function Send-ChunkedFileCase {
@@ -1003,7 +944,7 @@ function Send-ChunkedFileCase {
     $expectedName = [System.IO.Path]::GetFileName($paths[0])
     $verified = Assert-SentFilePackage -Group $group -SourceFiles $paths -ExpectedName $expectedName
     [void](Wait-NativeFilesRestored -OriginalPaths $paths -TimeoutSec 12)
-    return "id=$($group.Id) blocks=$($group.Total) order=1..N gapsMs=[$($gaps -join ',')] zip=$($verified.Payload.Length)B entries=$($verified.Entries) csharpGolden=OK nativeRestore=OK"
+    return "id=$($group.Id) blocks=$($group.Total) order=1..N gapsMs=[$($gaps -join ',')] zip=$($verified.Payload.Length)B entries=$($verified.Entries) coreRoundtrip=OK nativeRestore=OK"
 }
 
 # ---------------------------------------------------------------------------
@@ -1024,11 +965,16 @@ function Receive-TextCase {
         $text += [guid]::NewGuid().ToString('N') + " $($script:Chinese) row $i`r`n"
     }
     $payload = [System.Text.Encoding]::UTF8.GetBytes($text)
-    $pkg = New-TransferPackage -KindType Text -Name '' -Payload $payload
-    $parts = Invoke-EncodeParts -Package $pkg -MaxPayloadChars 160 -ThresholdChars 160
-    if ($parts.Count -lt 2) { throw "Old C# fixture did not split into multiple T parts (N=$($parts.Count))." }
-    $first = ConvertFrom-EnvelopeText $parts[0]
-    $id = [string]$first.Id
+    $encoded = Invoke-QaOracle -Command 'encode' -Request @{
+        kind = 'T'
+        name = ''
+        payloadBase64 = [Convert]::ToBase64String($payload)
+        maxPayloadChars = 160
+        thresholdChars = 160
+    }
+    $parts = @(Get-OracleParts $encoded)
+    if ($parts.Count -lt 2) { throw "V2 qa_oracle fixture did not split into multiple T parts (N=$($parts.Count))." }
+    $id = [string]$encoded.id
     Send-EnvelopePartsToClipboard -Parts $parts -GapMs 400
     [void](Wait-Until -TimeoutSec $StepTimeoutSec -Description 'receiver restored original Unicode text after multi-part assembly' -Condition {
         return [string]::Equals([string](Get-ClipboardTextSafe), $text, [System.StringComparison]::Ordinal)
@@ -1044,11 +990,13 @@ function Receive-FilesCase {
     param([string[]]$SourceFiles)
     Set-IdleClipboard
     $paths = @($SourceFiles | ForEach-Object { [System.IO.Path]::GetFullPath($_) })
-    $pkg = [ClipboardBridge.Core.ArchiveHelper]::PackPaths([string[]]$paths)
-    $parts = Invoke-EncodeParts -Package $pkg -MaxPayloadChars 0
-    if ($parts.Count -ne 1) { throw "Old C# file fixture unexpectedly has $($parts.Count) parts; test expects one complete envelope." }
-    $first = ConvertFrom-EnvelopeText ([string]$parts[0])
-    $id = [string]$first.Id
+    $encoded = Invoke-QaOracle -Command 'pack-encode' -Request @{
+        paths = @($paths)
+        maxPayloadChars = 0
+    }
+    $parts = @(Get-OracleParts $encoded)
+    if ($parts.Count -ne 1) { throw "V2 qa_oracle file fixture unexpectedly has $($parts.Count) parts; test expects one complete envelope." }
+    $id = [string]$encoded.id
     Set-ClipboardText ([string]$parts[0])
     $done = Wait-ReceiveCompletedLog -Id $id -TimeoutSec $StepTimeoutSec
     if ($done.Restored -ne 'true') { throw "Receiver completed F session with restored=$($done.Restored): $($done.Line)" }
@@ -1067,11 +1015,15 @@ function Receive-ImageCase {
     Set-IdleClipboard
     $png = New-ExamplePngBytes -Width 96 -Height 64
     $name = "xcb-e2e-image-$($script:RunStamp).png"
-    $pkg = New-TransferPackage -KindType Image -Name $name -Payload $png
-    $parts = Invoke-EncodeParts -Package $pkg -MaxPayloadChars 0
-    if ($parts.Count -ne 1) { throw "Old C# PNG fixture unexpectedly has $($parts.Count) parts." }
-    $first = ConvertFrom-EnvelopeText ([string]$parts[0])
-    $id = [string]$first.Id
+    $encoded = Invoke-QaOracle -Command 'encode' -Request @{
+        kind = 'I'
+        name = $name
+        payloadBase64 = [Convert]::ToBase64String($png)
+        maxPayloadChars = 0
+    }
+    $parts = @(Get-OracleParts $encoded)
+    if ($parts.Count -ne 1) { throw "V2 qa_oracle PNG fixture unexpectedly has $($parts.Count) parts." }
+    $id = [string]$encoded.id
     Set-ClipboardText ([string]$parts[0])
     $done = Wait-ReceiveCompletedLog -Id $id -TimeoutSec $StepTimeoutSec
     if ($done.Restored -ne 'true') { throw "Receiver completed I session with restored=$($done.Restored): $($done.Line)" }
@@ -1134,7 +1086,6 @@ function New-TestFixtures {
 }
 
 function Invoke-Suite {
-    Initialize-Core
     New-TestFixtures
     Stop-ExistingBridgeProcesses
 

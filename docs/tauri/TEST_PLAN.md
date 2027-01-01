@@ -1,7 +1,9 @@
 # 剪贴桥（ClipboardBridge）Tauri 2 重构测试方案
 
+> **历史规划文档（2027-01-01 仓库清理后注）**：本文是 V2 重构启动阶段的测试方案，保留用于追溯覆盖项与验收思路。文中旧 C# 实现、`qa/REPORT.md`、`docs/CONTRACTS.md` 及旧 `qa/*.ps1` 路径已从当前代码树移除（可在 Git 历史 `0c7c23e`/`c08e888` 查阅），不再是当前可运行资产；当前 E2E 只依赖 V2 应用与 `clip-core` 的 `qa_oracle` 示例，见 [`E2E_TAURI.md`](E2E_TAURI.md)。实际已落地的测试与证据见 [`DEV_API.md`](DEV_API.md)、[`GOLDEN.md`](GOLDEN.md)、[`E2E_TAURI.md`](E2E_TAURI.md) 与 `docs/tauri/evidence/`。
+>
 > 状态（2027-01-01 更新）：本文件保留为测试方案与验收入口；Tauri 实现、单元/golden 结果与 Windows 真桌面 E2E 实测见 [`E2E_TAURI.md`](E2E_TAURI.md)、[`GOLDEN.md`](GOLDEN.md)、[`DEV_API.md`](DEV_API.md)。其中要求的 macOS 真机手测、NSIS 安装/卸载等尚未闭环的项目仍为待办，不以 CI 编译代替验收。  
-> 行为基线：[`docs/CONTRACTS.md`](../CONTRACTS.md) 的 **A. 实现现状（v2）** 与当前 `main`（c08e888）的 C# 实现；[`README.md`](../../README.md) 辅助说明。v1 的全局热键、按键注入、轮播重发均已作废。  
+> 行为基线（历史）：`c08e888` 的 1.0.0 旧 C# 实现与当时契约文档；[`README.md`](../../README.md) 辅助说明。旧实现与基线文档已从当前树移除；v1 的全局热键、按键注入、轮播重发均已作废。
 > 路径约定：`clip-core` 为纯 Rust 协议/领域 crate；`clip-platform` 为系统适配层；`src-tauri`、前端目录及本文以“建议/拟建”标注的文件名需在开工前由 lead 确认。测试数据只写入临时目录，不提交生成的大文件。
 
 ## 1. 目标、质量门禁与职责
@@ -55,7 +57,7 @@
 - 计时参数集中（块间隔、1.5 s 还原、停滞 15 s、重复后安静期）；单测通过假时钟推进，真实 E2E 才实际等待。发送任务的取消/模式切换须可观察（写入次数、退出时资源释放）。
 - 设置持久化须可注入保存失败并观察原子写入/回滚；即改即存以“提交一次合法变更”为单位测试，不依赖已删除的保存/确定按钮。
 - 自动化断言优先用日志字段/事件/落盘 SHA-256；系统通知可能被 Focus Assist 或权限屏蔽，不能作为唯一成功证据。**日志不得记录剪贴板正文或文件内容**。
-- 真实 E2E 开始前快照剪贴板、结束后恢复；只在专用解锁桌面执行，不与其他剪贴板工具/远程协作同时跑。旧 [`qa/e2e-real.ps1`](../../qa/e2e-real.ps1) 的快照恢复思路可参考。
+- 真实 E2E 开始前快照剪贴板、结束后恢复；只在专用解锁桌面执行，不与其他剪贴板工具/远程协作同时跑。旧 `qa/e2e-real.ps1`（历史，已移除）的快照恢复思路可参考；当前实现见 `qa/e2e-tauri.ps1`。
 
 ## 3. 协议互通 golden vectors
 
@@ -203,7 +205,7 @@
 
 | 编号 | 发送端 → 接收端 | 环境与通道 | 必测内容 | 阶段/优先级 |
 | --- | --- | --- | --- | --- |
-| I-01 | 旧 C# → 旧 C# | 两台 Windows/两账号；旧 [`qa/e2e-real.ps1`](../../qa/e2e-real.ps1) 或实际通道 | 小文件、文本、图片、多块；作为对照基线，不代替新测试 | 基线/P1 |
+| I-01 | 旧 C# → 旧 C# | 两台 Windows/两账号；旧 `qa/e2e-real.ps1`（历史，已移除）或实际通道 | 小文件、文本、图片、多块；作为对照基线，不代替新测试 | 基线/P1（历史项，当前仓库不再提供旧端） |
 | I-02 | 旧 C# → Tauri | Windows 双端；真实文本通道优先 | 文本、文件包、图片、多块（阈值 1 MB/块 1 MB 专项，另跑默认设置）、可执行包拦截 | M1/P0 |
 | I-03 | Tauri → 旧 C# | Windows 双端；同上 | 同上，尤其 Rust 产出的 zip、图片信封、分块与名称编码 | M1/P0 |
 | I-04 | Tauri → Tauri | 两台 Windows 或两台账号；真实通道 | 上述内容 + 乱序/重复/缺块恢复 + 自动还原 + 仅文本通道 | M1/P0 |
@@ -221,7 +223,7 @@
 ### 6.1 测试数据与脚本
 
 - 在专用、已解锁、非办公高峰的桌面执行；先手动关闭其他剪贴板管理器/远程协作同步，或确认其存在并记入环境。先保存自己的剪贴板内容；没有可靠快照时不要把重要内容放在剪贴板。
-- 拟建 `qa/tauri-e2e.ps1`（由 QA 引入）：用旧 C# helper 或独立 Tauri helper 设置/读取剪贴板；读发送端信封文本后投递给接收端；检查落盘哈希再恢复剪贴板。对应用日志与可观察状态断言，不依赖气泡必须出现。旧 [`qa/e2e-real.ps1`](../../qa/e2e-real.ps1) 的隔离目录、等待、快照/恢复思路可复用，具体命令不可直接当作 Tauri 测试。
+- 拟建 `qa/tauri-e2e.ps1`（由 QA 引入）：用旧 C# helper 或独立 Tauri helper 设置/读取剪贴板；读发送端信封文本后投递给接收端；检查落盘哈希再恢复剪贴板。对应用日志与可观察状态断言，不依赖气泡必须出现。旧 `qa/e2e-real.ps1`（历史，已移除）的隔离目录、等待、快照/恢复思路已用于当前 `qa/e2e-tauri.ps1`；当前脚本用 `qa_oracle` 生成夹具，不再需要旧 helper。
 - 下面只生成夹具（示意，已在方案中未执行；PowerShell 7/5.1 均可用）。大文件用随机字节保证不可压缩，零填充只用于“压缩比极端”的小测试，不用它测“超过 10 MB 阈值”。
 
 ```powershell
@@ -384,7 +386,7 @@ jobs:
 1. 目录/包名与测试缝：是否接受 `clip-core` 无 Tauri 依赖、`CLIPBOARD_BRIDGE_DATA` 继续可用、假时钟/假平台可注入；golden 生成器放 `qa/` 还是 `docs/tauri/golden/`，由谁维护。
 2. 本机如何跑 Tauri↔Tauri：提供第二台 Windows 机器/第二账号，还是允许测试专用 profile（不同 identifier/数据目录，不随正式包发布）；单实例/数据目录能否按此隔离。
 3. 协议边界：必须兼容到哪一代 C#（当前 v2/c08e888 还是更早）？golden 的 `N=128`、10 MB 默认设置、旧设置样本是否按现行 A 实现；压缩器差异导致块数不同已按“语义互通”处理，是否还有安全收紧项需要单独契约。
-4. 重启与重复语义：进行中的分块是否要求跨重启持久化（v2 默认只在内存）；重启后/同进程重复完整信封是否允许 v2 的静默再写回但拒绝重复落盘（当前 [`ReceiverEngine.cs`](../../src/ClipboardBridge.App/ReceiverEngine.cs) 在重复完整信封安静约 2 s 后可再写回原生，契约 A 未展开该细节）。本方案默认按 v2，若改需求需更新 U/R 用例与优先级。
+4. 重启与重复语义：进行中的分块是否要求跨重启持久化（v2 默认只在内存）；重启后/同进程重复完整信封是否允许 v2 的静默再写回但拒绝重复落盘（历史 1.0.0 的 `ReceiverEngine.cs` 在重复完整信封安静约 2 s 后可再写回原生，旧契约未展开该细节；文件已随旧 C# 移除）。本方案默认按 v2，若改需求需更新 U/R 用例与优先级。
 5. 输入边界与规范化细则：按新交互，合法变更立即规范化并保存，非法输入不写入且旧值保持并报错，保存失败回滚；各字段接受语法（空串/小数/单位后缀/空白）、规范值显示与错误文案需产品/开发定稿，文本输入的保存触发时点（失焦/Enter/防抖）需开发明确；v2 加载仍 Normalize 作为防线。>260 字符路径、255 字节段、全空/超限图片是支持、拒绝还是警告；保留期 10 分钟节流与“每次接收清理”的取舍；卸载是否保留设置/Received。
 6. Mac 范围：`支持 macOS 最低版本`、Apple Silicon/Intel/universal 产物、`.dmg` 还是 `.app/zip`；Mac 风险扩展名清单（`.app/.command/.pkg/.sh` 等）；M2 是否只要求可安装+基本收发，还是要求通知/登录项/跨平台互通一并通过；未签名首开的产品说明文案与获准步骤。
 7. Windows 支持范围（仅 Win11 还是也承诺 Win10）、旧 C# 便携版与 Tauri 安装版并存/升级的支持方式、发布 tag/版本、通知/日志的验收口径。
@@ -400,11 +402,11 @@ jobs:
 
 | 资产（现状） | 可借用 | 不可直接借用/不能声称 |
 | --- | --- | --- |
-| [`tests/ClipboardBridge.Core.Tests`](../../tests/ClipboardBridge.Core.Tests)（CONTRACTS A.5 记 55 项；覆盖 Envelope/Assembler/Archive/Image/Settings） | 用例清单、边界与预期（尤其阈值“等于不拆、超 1 字符拆、每块够大仍至少 2 块”、整段 base64url 拼接、zip-slip/保留名、透明/缩放、旧设置迁移、压缩炸弹声明校验、默认值）；可抽为 Rust 测试名/向量 | C#/net48 代码与测试框架不能直接在 Rust 运行；`Path.GetInvalidFileNameChars()` 等 Windows 行为不能当作 Mac 规则；其通过结果不证明 Tauri |
-| [`tests/ClipboardBridge.QA`](../../tests/ClipboardBridge.QA)（Program.cs 注册 52 项；A.5 记 52；qa/REPORT.md 仍写 51，报告计数已落后） | 假剪贴板状态机场景、外部复制/取消/3 次失败、Snipaste PNG-only、重复/乱序、可执行保护等**行为**场景设计，以及“配置生效/模式切换须取消在途任务”的状态断言；FakeClipboard 接口思想可映射到 Rust trait | `IClipboardPlatform`/`BridgeApplicationContext` 等 C# 接口无法复用；WinForms 控件测试不能替代 Tauri 前端/窗口；旧 WinForms 的“设置窗模式卡片、等高窗口、确定/取消”布局与交互不符合新“紧凑侧栏+即改即存”，不能作为新 UI 验收预期，须按 C-04..C-12/P-04..P-06 重写；不重跑旧套件就不能把 52 当作新回归结果 |
-| [`qa/e2e-real.ps1`](../../qa/e2e-real.ps1)（REPORT 记录 41 项真实桌面检查） | 真实剪贴板快照/恢复、等待日志/剪贴板条件、helper 注入信封、隔离数据目录、端到端步骤到断言的映射；可借思路重写 Tauri E2E | 直接针对旧 exe/旧 helper/旧设置字段，Tauri 命令/日志/安装形态不同，需新脚本/适配；脚本需要解锁交互桌面，不能进无头 CI 当必过门禁 |
-| [`qa/smoke-standalone.ps1`](../../qa/smoke-standalone.ps1)（REPORT 记录 20 项）与 Native/自启实现 | 隔离 user-data、`--startup` 启动、第二实例静默退出、设置不被重写、无主窗/无热键的冒烟清单；单实例/注册表自启思路 | 便携 C# exe 的命名、注册表值、启动参数不一定与 Tauri 安装版相同；Tauri 需按自己的进程/安装/标识实现重写并实测 |
-| [`qa/REPORT.md`](../../qa/REPORT.md)、[`README.md`](../../README.md)、[`docs/CONTRACTS.md`](../CONTRACTS.md) A. | 行为 oracle、已知坑（旧版曾“超阈值仍单块”已由 55 项之一锁定；气泡/设置布局历史坑）；帮助设计回归用例和风险清单 | REPORT 是旧版当次结果且部分计数过期（QA 51 vs 当前 52）；不做 Tauri 证据；README 中 Windows 专属步骤不等于 Mac 使用说明 |
+| `tests/ClipboardBridge.Core.Tests`（历史；`CONTRACTS` A.5 记 55 项；已随旧 C# 移除） | 用例清单、边界与预期（尤其阈值“等于不拆、超 1 字符拆、每块够大仍至少 2 块”、整段 base64url 拼接、zip-slip/保留名、透明/缩放、旧设置迁移、压缩炸弹声明校验、默认值）；已抽为 Rust 单元测试/向量 | C#/net48 代码与测试框架已不在当前树；`Path.GetInvalidFileNameChars()` 等 Windows 行为不能当作 Mac 规则；旧套件通过结果不证明 Tauri，需看当前 Rust 测试与 CI |
+| `tests/ClipboardBridge.QA`（历史；Program.cs 注册 52 项；qa/REPORT.md 旧写 51；已随旧 C# 移除） | 假剪贴板状态机场景、外部复制/取消/3 次失败、Snipaste PNG-only、重复/乱序、可执行保护等**行为**场景设计，以及“配置生效/模式切换须取消在途任务”的状态断言；FakeClipboard 接口思想已映射到 Rust trait | `IClipboardPlatform`/`BridgeApplicationContext` 等 C# 接口已移除；WinForms 控件测试不能替代 Tauri 前端/窗口；旧 WinForms 的“设置窗模式卡片、等高窗口、确定/取消”布局不符合新“紧凑侧栏+即改即存”，旧套件结果不能当作新回归；看当前 `cargo test --workspace` 与 E2E |
+| `qa/e2e-real.ps1`（历史；REPORT 记录 41 项真实桌面检查；已移除） | 真实剪贴板快照/恢复、等待日志/剪贴板条件、包注入、隔离数据目录、端到端步骤到断言的映射；已用于重写当前 `qa/e2e-tauri.ps1` | 直接针对旧 exe/旧 helper/旧设置字段；当前脚本用 V2 `qa_oracle` 与 Tauri 应用；真实桌面脚本不能进无头 CI 当必过门禁 |
+| `qa/smoke-standalone.ps1`（历史；REPORT 记录 20 项；已移除）与 Native/自启实现 | 隔离 user-data、`--startup` 启动、第二实例静默退出、设置不被重写、无主窗/无热键的冒烟清单；单实例/注册表自启思路 | 便携 C# exe 的命名、注册表值、启动参数与 Tauri 安装版不同；这些仍需按当前 Tauri 实现手测，旧脚本不在仓库 |
+| `qa/REPORT.md`、`docs/CONTRACTS.md` A. 与 1.0.0 `README.md`（历史，前两者已移除；当前 [`README.md`](../../README.md) 已重写） | 行为 oracle、已知坑（旧版曾“超阈值仍单块”已由 55 项之一锁定；气泡/设置布局历史坑）；帮助设计回归用例和风险清单 | REPORT 是旧版当次结果且部分计数过期（QA 51 vs 当时 52）；不做 Tauri 证据；当前 README 中 Windows 专属步骤不等于 Mac 使用说明 |
 | 旧 C# 发布包与 `ClipboardBridge.QA.exe --helper` | 保留为“旧端”互操作对端与真剪贴板辅助工具，用于 golden 生成、I-01..I-03 双端联调；不要求先删除旧版 | 旧 helper 只能操作剪贴板/生成旧信封，不能验证 Rust 内部；同一机器上必须隔离数据目录，不能把旧版安装目录/设置误当新版本通过 |
 
 ## 13. 执行顺序（建议）

@@ -50,8 +50,12 @@ jobs:
         run: cargo fmt --all -- --check
         working-directory: desktop/src-tauri
 
-      - name: Rust workspace tests (incl. C# golden fixtures)
+      - name: Rust workspace tests (incl. frozen golden fixtures)
         run: cargo test --workspace
+        working-directory: desktop/src-tauri
+
+      - name: Build V2 QA oracle example
+        run: cargo build -p clip-core --example qa_oracle
         working-directory: desktop/src-tauri
 
       - name: Build Windows release executable

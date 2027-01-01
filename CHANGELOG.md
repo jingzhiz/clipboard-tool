@@ -12,12 +12,13 @@
 - 自绘 toast 浮窗与接收进度浮窗；托盘 tooltip 显示发送进度。
 - 设置 revision 校验（多窗口 / 托盘并发保存冲突保护）。
 - 设置文件损坏时先备份再回退默认；首次迁移前备份旧 `settings.json`。
-- Rust↔C# 协议 golden 对拍：`qa/golden` 生成器与旧→新校验器。
+- 冻结协议 golden 向量与 4 项 Rust golden 集成测试：夹具位于 `desktop/src-tauri/crates/clip-core/tests/fixtures/`，来自 1.0.0 旧实现的真实输出，用于长期兼容性回归。
 - 第二次启动改为唤起已运行实例并打开设置窗口（不再弹「已在运行」提示框）。
 - 开发文档：[`docs/tauri/DEV_API.md`](docs/tauri/DEV_API.md)（核心 API / 平台 trait）与 [`docs/tauri/E2E_TAURI.md`](docs/tauri/E2E_TAURI.md)（Windows 真桌面 E2E 用法与结果）。
 - 测试：前端 Vitest 15 项纯逻辑单测；`clip-core` 单测扩充到 86 项并新增 4 项 C# golden 集成测试；平台纯逻辑单测共 58 项。
 - GitHub Actions CI：Windows 运行前端测试/构建、Rust 格式检查与工作区测试、构建 release exe；macOS runner 运行核心/平台单测并构建 universal `.app` + `.dmg`（Beta，未签名）。真实剪贴板 E2E 只在交互式 Windows 桌面本地/验收机执行。
-- Windows 真桌面 E2E 证据：debug 与 release 可执行文件均以隔离数据目录全开 9/9 通过（旧 C# golden 交叉校验、文件/图片/多块收发与原生剪贴板恢复），报告收录于 `docs/tauri/evidence/`。
+- Windows 真桌面 E2E 证据：debug 与 release 可执行文件均以隔离数据目录全开 9/9 通过（文件/图片/多块收发与原生剪贴板恢复），报告收录于 `docs/tauri/evidence/`。
+- V2-only 仓库清理后的 E2E：新增 `clip-core` 的 `qa_oracle` 示例作为协议适配器与夹具生成器，去掉脚本对 .NET / 旧 C# DLL 的依赖；以 release exe 复跑全开 **9/9** 通过，报告见 `docs/tauri/evidence/windows-e2e-v2-oracle-2027-01-01.txt`。
 - Windows NSIS 安装包（含离线 WebView2，未签名）已用 `tauri build --bundles nsis` 成功构建；安装/卸载与签名尚需干净验收机手测。
 - GitHub Actions CI 在提交 `2dd3cb4` 上双 job 通过：Windows 前端/格式/工作区测试 + release exe artifact，macOS 前端/核心与平台单测 + universal `.app`/`.dmg` artifact。
 
@@ -27,6 +28,7 @@
 - 设置项不变，与旧版 `settings.json` 兼容（旧字段自动升级，未知字段忽略）。
 - 数据目录沿用 `%LOCALAPPDATA%\ClipboardBridge`（可用 `CLIPBOARD_BRIDGE_DATA` 覆盖）；macOS 使用 `~/Library/Application Support/ClipboardBridge`。
 - 打包由 .NET 单文件 exe 改为 Tauri NSIS 安装包（含离线 WebView2 安装器）；macOS 使用 GitHub Actions 构建 `.app` / `.dmg`。
+- `qa/e2e-tauri.ps1` 改用 `clip-core` 的 `qa_oracle`（`encode` / `pack-encode` / `inspect`）生成接收夹具并回读发送信封；报告字段由旧 C# 交叉校验改为 `coreRoundtrip=OK`，只要求 Windows PowerShell 5.1，不再需要 .NET SDK 或旧 C# 产物。
 
 ### Fixed
 
@@ -38,7 +40,9 @@
 
 ### Removed
 
-- 移除 .NET Framework 4.8 / WinForms 依赖（旧版代码保留在 `src/` 与 `release/`，不再更新）。
+- **旧版 C# / WinForms（1.0.0）实现整包移出当前代码树**：`src/`、`tests/`、`ClipboardBridge.sln`、`ClipboardBridge.Standalone.csproj`、`Directory.Build.props`、`build.ps1`、`release/`（含旧 exe）、`tools/make-icons.ps1`。
+- 移除旧 C# QA 资产与工具：`qa/golden/`（.NET 生成器/校验器及重复 generated 输出）、`qa/e2e-real.ps1`、`qa/smoke-standalone.ps1`、`qa/REPORT.md`；Rust 回归所需的冻结夹具保留在 `clip-core/tests/fixtures/`。
+- 移除旧 `docs/CONTRACTS.md`、旧 WinForms 界面截图 `docs/screenshots/` 及不再使用的 .NET/VS 忽略规则；1.0.0 实现可从 Git 历史（如 `0c7c23e`）查阅。
 
 ## [1.0.0] — 旧版（C# / WinForms）
 

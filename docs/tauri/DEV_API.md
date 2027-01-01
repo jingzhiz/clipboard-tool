@@ -52,7 +52,7 @@ pub fn encode_parts_with_id(package: &TransferPackage, id: &str, threshold_chars
 ```
 
 - 编码：payload 先 gzip，再 base64url（无填充）分块；`T` 为 `F/I/T`，`SM` 是未压缩 payload 的小写 SHA-256，`SZ` 是未压缩字节数。`threshold_chars` 是触发分块的单块信封字符阈值（0 表示不分块）；`max_payload_chars` 限制每块 `D` 的字符数（0 表示不限）。返回按 `P=1..N` 排列的完整 ASCII 单行信封。
-- 解析：容忍通道插入的空白（删除 ASCII 空格/Tab/CR/LF 后解析）；严格校验字段顺序、前缀、ID（16 位小写 hex）、SHA-256 形式、数字、base64url 字母表和大小限制。`data` 的规范尾比特、gzip 完整性与长度/哈希在累加器完成阶段严格校验；与旧 C# 的差异见 `GOLDEN.md` §5.1。
+- 解析：容忍通道插入的空白（删除 ASCII 空格/Tab/CR/LF 后解析）；严格校验字段顺序、前缀、ID（16 位小写 hex）、SHA-256 形式、数字、base64url 字母表和大小限制。`data` 的规范尾比特、gzip 完整性与长度/哈希在累加器完成阶段严格校验；与 1.0.0 旧协议的严格化差异见 `GOLDEN.md` §5.1。
 - `is_envelope_id`、`validate_id`、`new_transfer_id`、`is_sha256_hex`、`envelope_char_len`、`EnvelopeError::is_format_error()` 为辅助接口。
 
 ### 2.3 组装与限长解压（`assembler`）
@@ -90,7 +90,7 @@ impl EnvelopeAssembler {
 pub const MAX_EXTRACT_BYTES: u64 = 512 * 1024 * 1024;
 pub const MAX_EXTRACT_ENTRIES: usize = 200_000;
 pub const MAX_SEGMENT_LENGTH: usize = 255;
-pub const RISKY_EXTENSIONS: &[&str]; // 与旧 C# 相同的 29 项
+pub const RISKY_EXTENSIONS: &[&str]; // 与 1.0.0 协议相同的 29 项
 
 pub struct ExtractLimits { pub max_total_bytes: u64, pub max_entries: usize, pub max_segment_length: usize }
 pub struct PackOutput { pub zip: Vec<u8>, pub display_name: String, pub total_bytes: u64, pub top_level_names: Vec<String> }
@@ -144,7 +144,7 @@ pub fn sanitize_image_file_name(name: &str, extension: &str) -> String;
 
 - `data_dir()`：`CLIPBOARD_BRIDGE_DATA`（非空）优先；Windows `%LOCALAPPDATA%\ClipboardBridge`；macOS `~/Library/Application Support/ClipboardBridge`；其他平台默认 `$HOME/.local/share/ClipboardBridge`（本地测试可显式覆盖）。
 - `data_dir_from_override(Option<&str>)`、`default_data_dir()`、`data_dir()`；`settings_path()` / `received_dir()` / `logs_dir()` / `log_path()` 及对应 `*_in(data_dir)`；`ensure_directories()` / `ensure_directories_in(data_dir)`。目录布局 `<data>/settings.json`、`<data>/Received/`、`<data>/logs/bridge.log`；`DATA_DIR_ENV` 为 `CLIPBOARD_BRIDGE_DATA`。
-- `format_decimal(value, decimals)` 四舍五入（half away from zero，匹配旧 C# 文案）；`format_bytes(bytes)`；`kilo_from_chars(chars)`；`envelope_size(chars)`；`clamp_text(text, max_chars)` 按字符截断并追加省略号。
+- `format_decimal(value, decimals)` 四舍五入（half away from zero，保持 1.0.0 的显示语义）；`format_bytes(bytes)`；`kilo_from_chars(chars)`；`envelope_size(chars)`；`clamp_text(text, max_chars)` 按字符截断并追加省略号。
 
 ### 2.8 收发状态机（`sender` / `receiver`）
 
@@ -217,5 +217,5 @@ assert_eq!(out.payload, pkg.payload);
 
 - `cargo test -p clip-core`：库内 86 个单测 + `tests/golden.rs` 4 个 golden 集成测试；本次 Windows 本地 0 failed、0 warning（清理 3 个 dead_code 后）。golden 细节与严格化差异见 `GOLDEN.md` §5.1。
 - `cargo test --workspace`（Windows host）：`clip-core` 86 + golden 4 + `clip-desktop` 5 + `clip-platform-macos` 24（纯逻辑）+ `clip-platform-windows` 34；2 个文档示例 `ignored`。macOS 目标需在 CI/真机验证。
-- `qa/e2e-tauri.ps1`：真实 Windows 桌面 E2E，覆盖发送/接收、分块、图片、文件与 .NET 旧 C# 互操作；使用说明与最近一次结果见 `E2E_TAURI.md`。
-- 协议/设置字段/UI 行为分别以 `PRD.md`、`TECH_PLAN.md`、`APP_IPC.md`、`UI_DESIGN.md`、`TEST_PLAN.md` 为准；实现与旧 C# 有意的安全收紧仅在 `GOLDEN.md` §5.1 登记，不静默修改 golden。
+- `qa/e2e-tauri.ps1`：真实 Windows 桌面 E2E，覆盖发送/接收、分块、图片、文件，并通过 `clip-core` 的 `qa_oracle` 示例完成 V2 协议往返核对；使用说明与最近一次结果见 `E2E_TAURI.md`。
+- 协议/设置字段/UI 行为分别以 `PRD.md`、`TECH_PLAN.md`、`APP_IPC.md`、`UI_DESIGN.md`、`TEST_PLAN.md` 为准（设计文档中的旧实现路径为历史背景，当前代码仅在 `desktop/`）；实现与旧协议有意的安全收紧仅在 `GOLDEN.md` §5.1 登记，不静默修改 golden。
