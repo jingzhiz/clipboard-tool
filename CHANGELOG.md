@@ -24,6 +24,7 @@
 - Windows NSIS 安装包（含离线 WebView2，未签名）已用 `tauri build --bundles nsis` 成功构建；安装/卸载与签名尚需干净验收机手测。
 - GitHub Actions CI 在提交 `2dd3cb4` 上双 job 通过：Windows 前端/格式/工作区测试 + release exe artifact，macOS 前端/核心与平台单测 + universal `.app`/`.dmg` artifact。
 - V2-only 清理提交 `1b0aa22` 的 GitHub Actions run [`53083126802`](https://github.com/jingzhiz/clipboard-tool/actions/runs/53083126802) 双 job 全步骤通过：Windows 运行前端测试/构建、Rust fmt 与工作区 153 项测试、构建 `qa_oracle` 示例及 release exe artifact；macOS 运行前端/核心与平台纯逻辑测试并产出 universal `.app`/`.dmg` artifact。证据见 [`docs/tauri/evidence/ci-run-2027-01-01-v2-only.txt`](docs/tauri/evidence/ci-run-2027-01-01-v2-only.txt)。
+- 启动/切换提示修复提交 `3ce917e` 的 GitHub Actions run [`53097836693`](https://github.com/jingzhiz/clipboard-tool/actions/runs/53097836693) 双 job 全部成功：Windows 通过 155 项测试并以 `tauri/custom-protocol` 成功构建 release exe，macOS 通过纯逻辑测试并打包 universal `.app`/`.dmg`；本地正式静态 release 启动提示/双向切换提示与 `--startup` 静默实测、真剪贴板 E2E **9/9** 通过。证据见 [`docs/tauri/evidence/windows-startup-hint-2027-01-01.txt`](docs/tauri/evidence/windows-startup-hint-2027-01-01.txt)、[`docs/tauri/evidence/windows-e2e-release-v2-oracle-2027-01-01.txt`](docs/tauri/evidence/windows-e2e-release-v2-oracle-2027-01-01.txt) 与 [`docs/tauri/evidence/ci-run-2027-01-01-startup-hint.txt`](docs/tauri/evidence/ci-run-2027-01-01-startup-hint.txt)。
 
 ### Changed
 

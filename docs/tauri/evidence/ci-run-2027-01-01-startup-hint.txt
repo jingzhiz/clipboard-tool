@@ -1,0 +1,41 @@
+ClipboardBridge GitHub Actions CI 记录（启动/模式切换提示修复）
+Repository=https://github.com/jingzhiz/clipboard-tool
+Commit=3ce917eaa81df2ea4225d484a4198401710cc500 (main, fix(desktop): add startup and mode-switch feedback)
+Workflow=ci (.github/workflows/ci.yml)
+Run=https://github.com/jingzhiz/clipboard-tool/actions/runs/53097836693 (run_number=7, run_attempt=1)
+Trigger=push
+Result=completed/success (both jobs), event created 2027-01-01T06:01:10Z, run updated 2027-01-01T06:11:55Z
+
+Windows job (id=164423748661): success (2027-01-01T06:01:13Z -> 06:11:54Z)
+  runs-on=windows-latest
+  All 16 listed steps completed with conclusion=success, including:
+    Frontend unit tests=success
+    Frontend typecheck + production build=success
+    Rust format check=success
+    Rust workspace tests (incl. frozen golden fixtures)=success
+    Build V2 QA oracle example=success
+    Build Windows release executable=success
+    Record executable hash=success
+    Upload clipboardbridge-windows-release=success
+  Artifact: id=18384668198 name=clipboardbridge-windows-release size=4450165 bytes
+  Artifact digest (GitHub artifact zip digest): sha256:75b2931dd9920b853fb2746b9923ad187c64b0b38d3ad9c9a7024f4874e88c6b
+  Artifact created=2027-01-01T06:11:51Z expired=false
+
+macOS job (id=164423748305): success (2027-01-01T06:01:13Z -> 06:05:39Z)
+  runs-on=macos-latest (GitHub-maintained latest label)
+  All 13 listed steps completed with conclusion=success, including:
+    Frontend unit tests=success
+    Core and macOS pure-logic tests=success
+    Build universal .app and .dmg=success
+    Record bundle outputs and hashes=success
+    Upload clipboardbridge-macos-universal=success
+  Artifact: id=18384249129 name=clipboardbridge-macos-universal size=8487990 bytes
+  Artifact digest (GitHub artifact zip digest): sha256:37526aee09025d2e1d60990814a0ecbaa555b06d5814614850ab611367dd4646
+  Artifact created=2027-01-01T06:05:36Z expired=false
+
+Notes:
+  - Values read from the public GitHub REST API on 2027-01-01 (run/jobs/artifacts endpoints). At one poll the run endpoint had already reported completed/success while the Windows job record was briefly still in_progress; a follow-up jobs query showed both jobs completed/success with every step successful and both artifacts present.
+  - The Windows release step now runs `cargo build --release -p clip-desktop --features tauri/custom-protocol` (instead of a bare release build), and the hosted job succeeded. This confirms the custom-protocol CI fix compiles; the locally tested static Windows release/GUI evidence is recorded separately in windows-startup-hint-2027-01-01.txt and windows-e2e-release-v2-oracle-2027-01-01.txt.
+  - Artifact bytes/digests are GitHub artifact zip values, not the SHA-256 of the inner exe/app/dmg. Authenticated artifact download was not required for this record.
+  - CI does not run interactive clipboard E2E, NSIS install/uninstall, the one-off WebView2 screenshot smoke, or macOS real-machine acceptance.
+  - Prior cleanup commit 1b0aa22 run 53083126802 remains recorded in ci-run-2027-01-01-v2-only.txt.
