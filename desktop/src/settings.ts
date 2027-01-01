@@ -169,6 +169,17 @@ let firstRunBusy = false;
       }
     }
 
+    const retentionPicker = pageBody.querySelector<HTMLDetailsElement>("[data-retention-picker]");
+    if (retentionPicker) {
+      const days = form.receiveRetentionDays;
+      const label = days === 7 ? "1 周" : days === 30 ? "1 个月" : "3 天";
+      const valueEl = retentionPicker.querySelector<HTMLElement>("[data-retention-value]");
+      if (valueEl && valueEl.textContent !== label) valueEl.textContent = label;
+      for (const option of Array.from(retentionPicker.querySelectorAll<HTMLButtonElement>(".retention-option[data-retention-days]"))) {
+        option.setAttribute("aria-selected", option.dataset.retentionDays === String(days) ? "true" : "false");
+      }
+    }
+
     for (const input of Array.from(pageBody.querySelectorAll<HTMLInputElement>("input[data-num]"))) {
       const field = input.dataset.num as NumericField;
       const formatted = formatNumeric(field, settingToNumeric(field, form));
@@ -660,14 +671,6 @@ let firstRunBusy = false;
         store.setField(t.dataset.setting as keyof Settings, t.checked);
         return;
       }
-      if (t instanceof HTMLSelectElement && t.dataset.setting) {
-        const key = t.dataset.setting;
-        if (key === "receiveRetentionDays") {
-          const r = parseRetention(t.value);
-          if (r !== null) store.setField("receiveRetentionDays", r);
-          else patchControls(store.getState());
-        }
-      }
     });
 
     root.addEventListener("input", (ev) => {
@@ -739,6 +742,23 @@ let firstRunBusy = false;
       }
     });
 
+    root.addEventListener("keydown", (ev) => {
+      const option = (ev.target as HTMLElement | null)?.closest<HTMLButtonElement>(".retention-option");
+      if (!option) return;
+      const options = Array.from(option.parentElement?.querySelectorAll<HTMLButtonElement>(".retention-option") ?? []);
+      const current = options.indexOf(option);
+      if (current < 0) return;
+      let next: number | null = null;
+      if (ev.key === "ArrowDown") next = (current + 1) % options.length;
+      else if (ev.key === "ArrowUp") next = (current - 1 + options.length) % options.length;
+      else if (ev.key === "Home") next = 0;
+      else if (ev.key === "End") next = options.length - 1;
+      if (next !== null) {
+        ev.preventDefault();
+        options[next]?.focus();
+      }
+    });
+
     root.addEventListener("click", (ev) => {
       const t = ev.target as HTMLElement | null;
       if (!t) return;
@@ -781,6 +801,17 @@ let firstRunBusy = false;
           }
           return;
         }
+      }
+      const retentionOption = t.closest<HTMLButtonElement>(".retention-option[data-retention-days]");
+      if (retentionOption) {
+        const picker = retentionOption.closest<HTMLDetailsElement>("[data-retention-picker]");
+        if (picker) {
+          picker.open = false;
+          picker.querySelector<HTMLElement>("summary")?.focus();
+        }
+        const days = parseRetention(retentionOption.dataset.retentionDays ?? "");
+        if (days !== null) store.setField("receiveRetentionDays", days);
+        return;
       }
       const option = t.closest<HTMLButtonElement>(".direction-option[data-mode]");
       if (option) {
@@ -867,9 +898,14 @@ let firstRunBusy = false;
   // Listeners first (store buffers events that arrive before init resolves).
   document.addEventListener("click", (ev) => {
     const target = ev.target as Element | null;
-    if (target?.closest("[data-direction-picker]")) return;
-    const picker = shell?.querySelector<HTMLDetailsElement>("[data-direction-picker]");
-    if (picker?.open) picker.open = false;
+    if (!target?.closest("[data-direction-picker]")) {
+      const picker = shell?.querySelector<HTMLDetailsElement>("[data-direction-picker]");
+      if (picker?.open) picker.open = false;
+    }
+    if (!target?.closest("[data-retention-picker]")) {
+      const picker = shell?.querySelector<HTMLDetailsElement>("[data-retention-picker]");
+      if (picker?.open) picker.open = false;
+    }
   });
   document.addEventListener("keydown", (ev) => {
     if (ev.key !== "Escape") return;
@@ -877,6 +913,11 @@ let firstRunBusy = false;
     if (picker?.open) {
       picker.open = false;
       picker.querySelector<HTMLElement>("summary")?.focus();
+    }
+    const retentionPicker = shell?.querySelector<HTMLDetailsElement>("[data-retention-picker]");
+    if (retentionPicker?.open) {
+      retentionPicker.open = false;
+      retentionPicker.querySelector<HTMLElement>("summary")?.focus();
     }
   });
 

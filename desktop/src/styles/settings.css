@@ -1154,9 +1154,9 @@ body.win-settings {
 .paste-preview.is-save-only .paste-keys { display: none; }
 
 /* keyboard glyphs follow platform (body[data-platform]) */
-[data-keys-mac] { display: none; }
-body[data-platform="macos"] [data-keys-mac] { display: inline-flex; }
-body[data-platform="macos"] [data-keys-win] { display: none; }
+.paste-preview [data-keys-mac] { display: none; }
+body[data-platform="macos"] .paste-preview [data-keys-mac] { display: inline-flex; }
+body[data-platform="macos"] .paste-preview [data-keys-win] { display: none; }
 
 /* ----- safety box in "allowed executable" state ----- */
 .safety-box.is-risk { border-color: #e6b6b8; background: linear-gradient(135deg, #fff8f8 0%, #fff1f1 100%); }

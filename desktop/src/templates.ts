@@ -74,15 +74,18 @@ function generalCardHtml(): string {
               </div>
               <span class="v-sep" aria-hidden="true"></span>
               <div class="general-inline general-inline--retention">
-                <label class="general-label" for="retention-period">接收文件保留</label>
-                <div class="select-wrap select-wrap--compact">
-                  <select id="retention-period" data-setting="receiveRetentionDays" data-testid="select-receiveRetentionDays" aria-describedby="err-receiveRetentionDays">
-                    <option value="3">3 天</option>
-                    <option value="7">1 周</option>
-                    <option value="30">1 个月</option>
-                  </select>
-                  ${icon("i-chevron", "select-chevron")}
-                </div>
+                <span class="general-label" id="retention-label">接收文件保留</span>
+                <details class="retention-picker" data-retention-picker>
+                  <summary class="retention-trigger" aria-labelledby="retention-label retention-value" aria-haspopup="listbox" aria-controls="retention-menu" data-testid="select-receiveRetentionDays">
+                    <span class="retention-value" id="retention-value" data-retention-value>3 天</span>
+                    <span class="retention-chevron" aria-hidden="true">${icon("i-chevron")}</span>
+                  </summary>
+                  <div class="retention-menu" id="retention-menu" role="listbox" aria-labelledby="retention-label">
+                    <button class="retention-option" type="button" role="option" data-retention-days="3" aria-selected="true"><span>3 天</span>${icon("i-check", "retention-check")}</button>
+                    <button class="retention-option" type="button" role="option" data-retention-days="7" aria-selected="false"><span>1 周</span>${icon("i-check", "retention-check")}</button>
+                    <button class="retention-option" type="button" role="option" data-retention-days="30" aria-selected="false"><span>1 个月</span>${icon("i-check", "retention-check")}</button>
+                  </div>
+                </details>
               </div>
             </div>
             <div class="general-errors">${err("autoStart")}${err("receiveRetentionDays")}</div>
