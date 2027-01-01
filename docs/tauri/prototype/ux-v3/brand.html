@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1440">
+  <title>剪贴桥 · 新标志「双端一线」</title>
+  <meta name="description" content="剪贴桥 ClipboardBridge 新标志：两枚白色圆角端点，由一条暖橙色桥线相连。UX V3 品牌刷新草案。">
+  <style>
+    :root {
+      --ink: #10243b; --ink-2: #304962; --muted: #60768d; --line: #d9e5f1;
+      --blue: #1764e8; --blue-deep: #1338b8; --orange: #e66a19; --orange-ink: #b9500d;
+      --font: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+      --display: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    body {
+      min-width: 1240px; color: var(--ink); font-family: var(--font); -webkit-font-smoothing: antialiased;
+      background:
+        radial-gradient(820px 520px at 0% -8%, rgba(204, 230, 255, .96), transparent 70%),
+        radial-gradient(760px 560px at 100% 2%, rgba(255, 225, 198, .78), transparent 72%),
+        radial-gradient(820px 600px at 42% 112%, rgba(219, 213, 255, .62), transparent 75%),
+        linear-gradient(180deg, #f6f9fd 0%, #edf3f9 100%);
+    }
+    .page { max-width: 1420px; margin: 0 auto; padding: 42px 52px 54px; }
+    .topbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 46px; }
+    .brand { display: flex; align-items: center; gap: 12px; color: var(--ink-2); font-size: 13px; font-weight: 600; }
+    .brand img { display: block; width: 36px; height: 36px; filter: drop-shadow(0 6px 9px rgba(23, 85, 216, .24)); }
+    .brand strong { color: var(--ink); font-size: 15px; font-weight: 700; }
+    .brand i { width: 1px; height: 14px; background: #cbd9e8; }
+    .brand em { font-style: normal; color: #5f768e; font-weight: 500; }
+    .draft-pill { display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 13px; border: 1px solid #d6e2ef; border-radius: 999px; background: rgba(255, 255, 255, .68); color: #3f5973; font-size: 11.5px; font-weight: 600; }
+    .draft-pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #e66a19; box-shadow: 0 0 0 3px rgba(230, 106, 25, .13); }
+
+    .hero { display: grid; grid-template-columns: 520px minmax(0, 1fr); gap: 66px; align-items: center; margin-bottom: 42px; }
+    .logo-stage {
+      position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      min-height: 478px; border-radius: 30px; border: 1px solid rgba(207, 222, 237, .94);
+      background:
+        radial-gradient(400px 300px at 50% 35%, rgba(255, 255, 255, .98), rgba(236, 244, 253, .65) 68%, rgba(224, 235, 249, .36) 100%);
+      box-shadow: 0 2px 4px rgba(18, 45, 78, .04), 0 32px 58px -42px rgba(18, 45, 78, .38);
+      overflow: hidden;
+    }
+    .logo-stage::before, .logo-stage::after { content: ""; position: absolute; border-radius: 50%; pointer-events: none; }
+    .logo-stage::before { width: 300px; height: 300px; left: -115px; top: -120px; background: radial-gradient(circle, rgba(94, 170, 255, .16), transparent 68%); }
+    .logo-stage::after { width: 280px; height: 280px; right: -120px; bottom: -135px; background: radial-gradient(circle, rgba(255, 169, 94, .16), transparent 68%); }
+    .logo-hero { display: block; width: 232px; height: 232px; filter: drop-shadow(0 30px 28px rgba(19, 61, 171, .27)); }
+    .logo-wordmark { display: flex; align-items: baseline; gap: 12px; margin-top: 27px; }
+    .logo-wordmark strong { font-family: var(--display); font-size: 31px; line-height: 1; font-weight: 720; letter-spacing: .055em; color: #10243b; }
+    .logo-wordmark span { font-size: 10px; font-weight: 700; letter-spacing: .2em; text-transform: uppercase; color: #6c8197; }
+
+    .eyebrow { display: inline-flex; align-items: center; gap: 9px; margin-bottom: 15px; color: #b9500d; font-size: 11.5px; font-weight: 700; letter-spacing: .115em; }
+    .eyebrow::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--orange); box-shadow: 0 0 0 4px rgba(230, 106, 25, .11); }
+    h1 { margin: 0 0 17px; font-family: var(--display); font-size: 46px; line-height: 1.17; font-weight: 720; letter-spacing: -.03em; color: #0c2036; }
+    h1 em { font-style: normal; color: var(--orange-ink); }
+    .lead { max-width: 640px; margin: 0 0 28px; color: #526a83; font-size: 14px; line-height: 1.85; }
+    .reasons { margin: 0; padding: 0; list-style: none; border-top: 1px solid rgba(203, 218, 233, .8); }
+    .reasons li { display: grid; grid-template-columns: 42px 90px minmax(0, 1fr); align-items: start; gap: 10px; padding: 13px 0; border-bottom: 1px solid rgba(203, 218, 233, .7); }
+    .r-no { display: inline-grid; place-items: center; height: 22px; border-radius: 7px; background: #eaf1f9; color: #3a5775; font-size: 10px; font-weight: 700; letter-spacing: .04em; }
+    .reasons strong { color: #162f4b; font-size: 12.5px; line-height: 21px; font-weight: 680; letter-spacing: .02em; }
+    .reasons span:last-child { color: #5e758d; font-size: 12px; line-height: 21px; }
+
+    .section-head { display: flex; align-items: center; gap: 11px; margin-bottom: 16px; }
+    .section-index { display: inline-grid; place-items: center; height: 25px; padding: 0 9px; border-radius: 7px; background: #172b42; color: #fff; font-size: 11px; font-weight: 700; letter-spacing: .08em; }
+    .section-head h2 { margin: 0; color: #142b45; font-size: 20px; line-height: 28px; font-weight: 680; letter-spacing: -.01em; }
+    .section-head .note { color: #617890; font-size: 12px; }
+    .section-head .rule { flex: 1; height: 1px; margin-left: 6px; background: linear-gradient(90deg, #cadbea, transparent); }
+    .grid { display: grid; grid-template-columns: 1.05fr .95fr; gap: 24px; }
+    .card { border: 1px solid rgba(203, 218, 233, .95); border-radius: 18px; background: rgba(255, 255, 255, .86); box-shadow: 0 2px 4px rgba(18, 45, 78, .04), 0 28px 56px -40px rgba(18, 45, 78, .38); padding: 24px 28px; }
+    .card h3 { margin: 0 0 4px; color: #17304b; font-size: 13px; font-weight: 680; }
+    .card p.desc { margin: 0 0 20px; color: #667d95; font-size: 11.5px; line-height: 1.7; }
+    .sizes { display: flex; align-items: flex-end; gap: 26px; padding: 18px 4px 15px; }
+    .size-item { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+    .size-item img { display: block; }
+    .size-item span { color: #72879d; font: 10px/1 "Cascadia Code", Consolas, monospace; }
+    .s96 { width: 96px; height: 96px; filter: drop-shadow(0 12px 12px rgba(19, 61, 171, .2)); }
+    .s64 { width: 64px; height: 64px; filter: drop-shadow(0 8px 8px rgba(19, 61, 171, .18)); }
+    .s40 { width: 40px; height: 40px; filter: drop-shadow(0 5px 6px rgba(19, 61, 171, .18)); }
+    .s28 { width: 28px; height: 28px; filter: drop-shadow(0 3px 4px rgba(19, 61, 171, .16)); }
+    .s20 { width: 20px; height: 20px; }
+    .s16 { width: 16px; height: 16px; }
+    .dark-strip { display: flex; align-items: center; gap: 17px; margin-top: 6px; padding: 13px 17px; border-radius: 12px; background: #13263e; }
+    .dark-strip img { width: 42px; height: 42px; display: block; filter: drop-shadow(0 5px 8px rgba(0, 0, 0, .32)); }
+    .dark-strip img.small { width: 26px; height: 26px; filter: none; }
+    .dark-strip .dark-copy { margin-left: auto; color: #9fb4cb; font-size: 10.5px; letter-spacing: .03em; }
+    .dark-strip .dark-copy strong { display: block; color: #edf6ff; font-size: 11.5px; font-weight: 620; margin-bottom: 2px; }
+
+    .anatomy { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 25px; align-items: center; }
+    .anatomy-visual { position: relative; display: grid; place-items: center; height: 198px; border-radius: 14px; background: linear-gradient(145deg, #f7fafe, #eaf2fb); border: 1px solid #e3edf6; }
+    .anatomy-visual img { width: 156px; height: 156px; display: block; filter: drop-shadow(0 14px 14px rgba(19, 61, 171, .18)); }
+    .spec-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 11px; }
+    .spec-list li { display: flex; align-items: flex-start; gap: 10px; color: #587088; font-size: 11.5px; line-height: 1.6; }
+    .swatch { flex: none; width: 12px; height: 12px; margin-top: 3px; border-radius: 4px; border: 1px solid rgba(20, 47, 80, .12); }
+    .swatch.blue { background: linear-gradient(145deg, #58AEFF, #2870F5 44%, #1338B8); }
+    .swatch.white { background: linear-gradient(180deg, #fff, #f0f6ff); }
+    .swatch.orange { background: linear-gradient(90deg, #FFE0A3, #FFB35C 38%, #FF7D2E); }
+    .spec-list strong { color: #263f5b; font-weight: 660; }
+
+    .inuse { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 24px; }
+    .inuse-card { padding: 19px 22px 21px; }
+    .inuse-card h3 { margin-bottom: 11px; }
+    .mock-window { border: 1px solid #dbe6f1; border-radius: 12px; overflow: hidden; background: #fff; box-shadow: 0 12px 24px -20px rgba(20, 48, 80, .38); }
+    .mock-bar { display: flex; align-items: center; height: 43px; padding: 0 13px; background: linear-gradient(90deg, #fff, #f8fbff); border-bottom: 1px solid #e1e8f0; }
+    .mock-bar img { width: 25px; height: 25px; display: block; filter: drop-shadow(0 2px 3px rgba(19, 56, 184, .22)); }
+    .mock-bar b { margin-left: 8px; color: #152c46; font-size: 13px; font-weight: 680; letter-spacing: .015em; }
+    .mock-bar i { margin: 0 6px; color: #90a2b6; font-style: normal; font-size: 11px; }
+    .mock-bar span { color: #62768d; font-size: 12px; }
+    .mock-body { display: flex; gap: 9px; padding: 14px 16px 15px; align-items: center; }
+    .mock-body small { display: block; margin-bottom: 3px; color: #7a8fa5; font-size: 9px; letter-spacing: .05em; }
+    .mock-body p { margin: 0; color: #35516e; font-size: 11.5px; }
+    .mock-tile { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 9px; background: #fff1e3; color: #b9500d; font-size: 10px; font-weight: 700; }
+    .dark-card { background: linear-gradient(145deg, #172c46, #0f2137); border-color: #172c46; box-shadow: 0 24px 50px -34px rgba(10, 25, 44, .75); }
+    .dark-card h3 { color: #eaf4ff; }
+    .dark-card p.desc { color: #9bb1c9; }
+    .dark-preview { display: flex; align-items: center; gap: 20px; padding: 3px 0 1px; }
+    .dark-preview img.big { width: 94px; height: 94px; filter: drop-shadow(0 15px 18px rgba(0, 0, 0, .42)); }
+    .dark-preview .wordmark strong { display: block; color: #f2f8ff; font-family: var(--display); font-size: 25px; font-weight: 680; letter-spacing: .055em; }
+    .dark-preview .wordmark span { display: block; margin-top: 7px; color: #91abc5; font-size: 9px; font-weight: 650; letter-spacing: .21em; text-transform: uppercase; }
+    .dark-preview .on-dark { margin-left: auto; display: flex; align-items: center; gap: 11px; padding-right: 3px; }
+    .dark-preview .on-dark img { display: block; }
+    .dark-preview .on-dark img.a { width: 42px; height: 42px; filter: drop-shadow(0 6px 9px rgba(0, 0, 0, .35)); }
+    .dark-preview .on-dark img.b { width: 26px; height: 26px; }
+    .dark-preview .on-dark span { color: #90a9c2; font-size: 9.5px; }
+
+    .foot { display: flex; align-items: center; justify-content: space-between; margin-top: 38px; padding-top: 17px; border-top: 1px solid rgba(203, 218, 233, .8); color: #6a8096; font-size: 11.5px; }
+    .foot a { color: #3e5f80; text-decoration: none; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header class="topbar">
+      <div class="brand">
+        <img src="assets/logo-mark.svg" alt="">
+        <strong>ClipboardBridge</strong><span>剪贴桥</span><i aria-hidden="true"></i><em>品牌标志刷新 · UX V3</em>
+      </div>
+      <span class="draft-pill">新标志草案 · 双端一线</span>
+    </header>
+
+    <section class="hero">
+      <div class="logo-stage">
+        <img class="logo-hero" src="assets/logo-mark.svg" alt="剪贴桥新标志：两枚白色圆角端点由一条暖橙色桥线相连">
+        <div class="logo-wordmark"><strong>ClipboardBridge</strong><span>剪贴桥 · 双端一线</span></div>
+      </div>
+      <div>
+        <div class="eyebrow">NEW MARK · 双端一线</div>
+        <h1>两端，<em>一线</em>，相连。</h1>
+        <p class="lead">旧标志把「桥拱」和「剪贴板」画得太满。新标志只留下三块最必要的形：两枚白色端点，一条暖橙桥线。它像两片剪贴板，也像两台设备；一眼能认出，缩到 20px 依然干净。</p>
+        <ul class="reasons">
+          <li><span class="r-no">01</span><strong>两端</strong><span>两枚竖立的白色圆角端点，像被简化的剪贴板，也像两台设备。</span></li>
+          <li><span class="r-no">02</span><strong>一线</strong><span>暖橙桥线穿过并连接两端——是被复制的内容，也是用户按下的那一下。</span></li>
+          <li><span class="r-no">03</span><strong>色彩</strong><span>钴蓝是稳定可信的通道；橙色是动作与内容。和发送橙 / 接收蓝的产品语言同源。</span></li>
+        </ul>
+      </div>
+    </section>
+
+    <section>
+      <div class="section-head"><span class="section-index">01</span><h2>尺度与底色</h2><span class="note">从 96px 到 16px，结构与重心保持一致</span><span class="rule"></span></div>
+      <div class="grid">
+        <article class="card">
+          <h3>小尺寸仍然清楚</h3>
+          <p class="desc">主形只有三块：白、白、橙。没有细线、描边字或复杂渐变依赖。</p>
+          <div class="sizes">
+            <div class="size-item"><img class="s96" src="assets/logo-mark.svg" alt=""><span>96</span></div>
+            <div class="size-item"><img class="s64" src="assets/logo-mark.svg" alt=""><span>64</span></div>
+            <div class="size-item"><img class="s40" src="assets/logo-mark.svg" alt=""><span>40</span></div>
+            <div class="size-item"><img class="s28" src="assets/logo-mark.svg" alt=""><span>28</span></div>
+            <div class="size-item"><img class="s20" src="assets/logo-mark.svg" alt=""><span>20</span></div>
+            <div class="size-item"><img class="s16" src="assets/logo-mark.svg" alt=""><span>16</span></div>
+          </div>
+          <div class="dark-strip">
+            <img src="assets/logo-mark.svg" alt=""><img class="small" src="assets/logo-mark.svg" alt="">
+            <div class="dark-copy"><strong>深色任务栏 / 托盘也成立</strong>蓝色底足够沉，白色端点与暖橙桥线保持清晰。</div>
+          </div>
+        </article>
+
+        <article class="card">
+          <h3>构成</h3>
+          <p class="desc">全部落在 64 × 64 网格内；圆角、端点、桥线都用几何关系对齐。</p>
+          <div class="anatomy">
+            <div class="anatomy-visual"><img src="assets/logo-mark.svg" alt=""></div>
+            <ul class="spec-list">
+              <li><span class="swatch blue"></span><div><strong>钴蓝底</strong> · 64×64，圆角 18。天蓝 #58AEFF → 电蓝 #2870F5 → 深钴 #1338B8，左上叠一层柔和高光。</div></li>
+              <li><span class="swatch white"></span><div><strong>白色端点</strong> · 15×30，圆角 7.5，分别位于 x=12 与 x=37。上白下微蓝，像两片轻纸。</div></li>
+              <li><span class="swatch orange"></span><div><strong>暖橙桥线</strong> · 22×7，圆角 3.5，居中横向桥接。杏橙 #FFE0A3 → 蜜橙 #FFB35C → 橘橙 #FF7D2E。</div></li>
+            </ul>
+          </div>
+        </article>
+      </div>
+
+      <div class="inuse">
+        <article class="card inuse-card">
+          <h3>用起来 · 简洁的设置窗口标题栏</h3>
+          <p class="desc">替换 V3 原型里旧的线稿桥标；与精简后的「剪贴桥 / 设置」字标搭配。</p>
+          <div class="mock-window">
+            <div class="mock-bar"><img src="assets/logo-mark.svg" alt=""><b>ClipboardBridge</b><i>/</i><span>设置</span></div>
+            <div class="mock-body"><span class="mock-tile">发</span><div><small>发送端</small><p>复制后照常粘贴，后台准备跨网内容。</p></div></div>
+          </div>
+        </article>
+        <article class="card inuse-card dark-card">
+          <h3>深色底锁合</h3>
+          <p class="desc">在托盘菜单、深色启动图或深色网页头图上，标志与英文主字标 “ClipboardBridge” 可直接组合。</p>
+          <div class="dark-preview">
+            <img class="big" src="assets/logo-mark.svg" alt="">
+            <div class="wordmark"><strong>ClipboardBridge</strong><span>剪贴桥 · 双端一线</span></div>
+            <div class="on-dark"><img class="a" src="assets/logo-mark.svg" alt=""><img class="b" src="assets/logo-mark.svg" alt=""><span>42 / 26px</span></div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <footer class="foot">
+      <span><a href="index.html">← 返回 UX V3 评审总览</a> · <a href="../../UX_V3_DRAFT.md">设计说明</a> · 新标志草案，仅用于原型，尚未替换生产图标</span>
+      <span>剪贴桥 · 双端一线 · 2027-01-01</span>
+    </footer>
+  </div>
+</body>
+</html>

@@ -134,7 +134,7 @@ export function senderPageHtml(): string {
                     ${icon("i-chevron", "select-chevron")}
                   </div>
                   ${err("imageEncoding")}
-                </div>${numberField({ id: "send-quality", label: "JPEG 质量", hint: "40–100", unit: "%", field: "jpegQuality", testid: "input-jpegQuality", settingKey: "jpegQuality", min: "40", max: "100", step: "1", inputmode: "numeric" })}${numberField({ id: "send-max-edge", label: "最大边", hint: "0 不缩放", unit: "px", field: "maxImageDimension", testid: "input-maxImageDimension", settingKey: "maxImageDimension", min: "0", max: "16384", step: "64", inputmode: "numeric" })}${numberField({ id: "send-max-mb", label: "自动打包上限", hint: "超限不改写", unit: "MB", field: "maxAutoPackMegabytes", testid: "input-maxAutoPackMegabytes", settingKey: "maxAutoPackMegabytes", min: "1", max: "100", step: "1", inputmode: "numeric" })}
+                </div>${numberField({ id: "send-quality", label: "JPEG 质量", hint: "40–100", unit: "%", field: "jpegQuality", testid: "input-jpegQuality", settingKey: "jpegQuality", min: "40", max: "100", step: "1", inputmode: "numeric" })}${numberField({ id: "send-max-edge", label: "最大边", hint: "0 不缩放", unit: "px", field: "maxImageDimension", testid: "input-maxImageDimension", settingKey: "maxImageDimension", min: "0", max: "16384", step: "64", inputmode: "numeric" })}${numberField({ id: "send-max-mb", label: "自动打包上限", hint: "超限不改写", unit: "MB", field: "maxAutoPackMegabytes", testid: "input-maxAutoPackMegabytes", settingKey: "maxAutoPackMegabytes", min: "1", max: "1024", step: "1", inputmode: "numeric" })}
               </div>
 
               <p class="inline-note">${icon("i-info")}超过上限时保持原生剪贴板，不改写。</p>

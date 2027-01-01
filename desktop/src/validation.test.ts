@@ -28,6 +28,17 @@ describe("parseNumeric", () => {
     expect(parseNumeric("maxImageDimension", "-1").ok).toBe(false);
   });
 
+  it("uses the V2 default ranges for auto-pack and chunk settings", () => {
+    expect(DEFAULTS.maxAutoPackMegabytes).toBe(50);
+    expect(DEFAULTS.chunkThresholdMegabytes).toBe(25);
+    expect(DEFAULTS.chunkPayloadChars).toBe(5 * 1024 * 1024);
+    expect(parseNumeric("maxAutoPackMegabytes", "1")).toEqual({ ok: true, value: 1 });
+    expect(parseNumeric("maxAutoPackMegabytes", "1024")).toEqual({ ok: true, value: 1024 });
+    for (const raw of ["0", "1025", "1.5", "abc"]) {
+      expect(parseNumeric("maxAutoPackMegabytes", raw).ok, raw).toBe(false);
+    }
+  });
+
   it("allows up to two decimal places for chunkPayloadMb only", () => {
     expect(parseNumeric("chunkPayloadMb", "1")).toEqual({ ok: true, value: 1 });
     expect(parseNumeric("chunkPayloadMb", "2.25")).toEqual({ ok: true, value: 2.25 });
@@ -54,6 +65,9 @@ describe("numeric setting conversion", () => {
   it("renders persisted values back to the bounded UI representation", () => {
     expect(settingToNumeric("chunkPayloadMb", { ...DEFAULTS, chunkPayloadChars: 2359296 })).toBe(2.25);
     expect(settingToNumeric("chunkPayloadMb", { ...DEFAULTS, chunkPayloadChars: 3145728 })).toBe(3);
+    expect(settingToNumeric("chunkPayloadMb", DEFAULTS)).toBe(5);
+    expect(settingToNumeric("chunkThresholdMegabytes", DEFAULTS)).toBe(25);
+    expect(settingToNumeric("maxAutoPackMegabytes", DEFAULTS)).toBe(50);
     expect(settingToNumeric("jpegQuality", DEFAULTS)).toBe(90);
     expect(formatNumeric("chunkPayloadMb", 2.25)).toBe("2.25");
     expect(formatNumeric("chunkPayloadMb", 2)).toBe("2");
@@ -89,6 +103,8 @@ describe("normalizeSettings / pickSettings", () => {
     expect(n.chunkIntervalMs).toBe(5000);
     expect(n.receiveRetentionDays).toBe(7);
     expect(n.autoStart).toBe(true);
+    expect(normalizeSettings({ maxAutoPackMegabytes: 1025 }).maxAutoPackMegabytes).toBe(1024);
+    expect(normalizeSettings({ maxAutoPackMegabytes: 1024 }).maxAutoPackMegabytes).toBe(1024);
   });
 
   it("rounds numeric fields and rejects unknown retention values", () => {

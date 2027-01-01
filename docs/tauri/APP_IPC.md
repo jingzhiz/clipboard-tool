@@ -51,10 +51,10 @@ interface Settings {            // 与 settings.json 完全同形（clip-core::s
   imageEncoding: ImageEncoding;
   jpegQuality: number;          // 40..100
   maxImageDimension: number;    // 0..16384
-  maxAutoPackMegabytes: number; // 1..100
+  maxAutoPackMegabytes: number; // 1..1024（默认 50）
   chunkingEnabled: boolean;
-  chunkThresholdMegabytes: number; // 1..100
-  chunkPayloadChars: number;    // 10000..20971520
+  chunkThresholdMegabytes: number; // 1..100（默认 25）
+  chunkPayloadChars: number;    // 10000..20971520（默认 5*1048576 = 5242880）
   chunkIntervalMs: number;      // 200..5000（界面不暴露）
   textOnlyClipboardWrite: boolean;
   restoreNativeAfterSend: boolean;

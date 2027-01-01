@@ -17,6 +17,7 @@
 - 普通手动启动后右下角显示约 3 秒模式提示：标明当前发送端/接收端、按实际自动打包开关说明能力、Ctrl+V/⌘V 与托盘入口；托盘或设置切换模式成功后提示新模式的用途与能力。`--startup` 登录自启保持静默，已有真实 toast 显示时优先保留真实通知。
 - 壳层新增启动/模式切换提示文案单测（`clip-desktop` 5 → 7 项，工作区共 155 项）：覆盖接收端粘贴快捷键、发送端文件/图片开关四种组合、关闭自动打包时不虚假承诺，以及模式切换文案。
 - 开发文档：[`docs/tauri/DEV_API.md`](docs/tauri/DEV_API.md)（核心 API / 平台 trait）与 [`docs/tauri/E2E_TAURI.md`](docs/tauri/E2E_TAURI.md)（Windows 真桌面 E2E 用法与结果）。
+- 待确认的 UX V3 体验修订草案：[`docs/tauri/UX_V3_DRAFT.md`](docs/tauri/UX_V3_DRAFT.md)，含发送端/接收端设置、首次启动、托盘菜单、新标志「双端一线」、反馈状态与「Powered by jingzhi」签名原型及截图；只改静态原型，异步交互与界面尚未进入生产。设置页进一步收敛：去掉图片格式/质量/最大边与兼容模式界面，打包策略集中在右卡，方向改用自绘选择器，通用设置以「全局」样式吸底，最近接收历史卡内滚动。
 - 测试：前端 Vitest 15 项纯逻辑单测；`clip-core` 单测扩充到 86 项并新增 4 项 C# golden 集成测试；平台纯逻辑单测共 58 项。
 - GitHub Actions CI：Windows 运行前端测试/构建、Rust 格式检查与工作区测试、构建 release exe；macOS runner 运行核心/平台单测并构建 universal `.app` + `.dmg`（Beta，未签名）。真实剪贴板 E2E 只在交互式 Windows 桌面本地/验收机执行。
 - Windows 真桌面 E2E 证据：debug 与 release 可执行文件均以隔离数据目录全开 9/9 通过（文件/图片/多块收发与原生剪贴板恢复），报告收录于 `docs/tauri/evidence/`。
@@ -28,6 +29,7 @@
 
 ### Changed
 
+- 按产品评审调整分块与自动打包默认参数：封装上限默认仍 50 MB，可调范围上限由 100 MB 扩至 **1024 MB**；自动分块阈值默认 10 MB → **25 MB**、每块默认 3 MiB → **5 MiB（5,242,880 字符）**。前端 `DEFAULTS`、`validation.ts`、`templates.ts` 与 Rust `AppSettings::default()`/`normalize()` 同步；旧格式每块历史默认值迁移到 5 MiB，当前格式的自定义值保留。前端测试增至 16 项，工作区 155 项全通过。
 - 托盘通知从系统气泡改为自绘 toast（Windows）。
 - 设置项不变，与旧版 `settings.json` 兼容（旧字段自动升级，未知字段忽略）。
 - 数据目录沿用 `%LOCALAPPDATA%\ClipboardBridge`（可用 `CLIPBOARD_BRIDGE_DATA` 覆盖）；macOS 使用 `~/Library/Application Support/ClipboardBridge`。

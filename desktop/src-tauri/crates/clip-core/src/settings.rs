@@ -65,8 +65,8 @@ impl Default for AppSettings {
             max_image_dimension: 0,
             max_auto_pack_megabytes: 50,
             chunking_enabled: true,
-            chunk_threshold_megabytes: 10,
-            chunk_payload_chars: 3 * 1024 * 1024,
+            chunk_threshold_megabytes: 25,
+            chunk_payload_chars: 5 * 1024 * 1024,
             chunk_interval_ms: 300,
             text_only_clipboard_write: true,
             restore_native_after_send: true,
@@ -90,7 +90,7 @@ impl AppSettings {
         }
         s.jpeg_quality = s.jpeg_quality.clamp(40, 100);
         s.max_image_dimension = s.max_image_dimension.clamp(0, 16384);
-        s.max_auto_pack_megabytes = s.max_auto_pack_megabytes.clamp(1, 100);
+        s.max_auto_pack_megabytes = s.max_auto_pack_megabytes.clamp(1, 1024);
         s.chunk_threshold_megabytes = s.chunk_threshold_megabytes.clamp(1, 100);
         s.chunk_payload_chars = s
             .chunk_payload_chars
@@ -266,14 +266,14 @@ pub fn parse_settings_bytes(bytes: &[u8]) -> Result<AppSettings, SettingsParseEr
     if !modern_file && chunking_enabled_raw != Some(true) {
         s.chunking_enabled = true;
     }
-    // 旧默认每块字符数 → 新默认 3MiB。
+    // 旧默认每块字符数 → 新默认 5MiB。
     if !current_format
         && matches!(
             chunk_payload_raw,
             Some(5_242_880) | Some(1_000_000) | Some(300_000)
         )
     {
-        s.chunk_payload_chars = 3 * 1024 * 1024;
+        s.chunk_payload_chars = 5 * 1024 * 1024;
     }
     // 旧的 500/800ms 间隔 → 300ms（新旧文件都升级）。
     if matches!(chunk_interval_raw, Some(500) | Some(800)) {
@@ -544,8 +544,8 @@ mod tests {
         assert_eq!(d.max_image_dimension, 0);
         assert_eq!(d.max_auto_pack_megabytes, 50);
         assert!(d.chunking_enabled);
-        assert_eq!(d.chunk_threshold_megabytes, 10);
-        assert_eq!(d.chunk_payload_chars, 3_145_728);
+        assert_eq!(d.chunk_threshold_megabytes, 25);
+        assert_eq!(d.chunk_payload_chars, 5 * 1024 * 1024);
         assert_eq!(d.chunk_interval_ms, 300);
         assert!(d.text_only_clipboard_write);
         assert!(d.restore_native_after_send);
@@ -579,7 +579,7 @@ mod tests {
         ] {
             assert!(obj.contains_key(key), "missing {key}");
         }
-        assert_eq!(obj["chunkPayloadChars"], 3_145_728);
+        assert_eq!(obj["chunkPayloadChars"], 5_242_880);
     }
 
     #[test]
@@ -589,7 +589,7 @@ mod tests {
         s.image_encoding = "gif".into();
         s.jpeg_quality = 1;
         s.max_image_dimension = -5;
-        s.max_auto_pack_megabytes = 1000;
+        s.max_auto_pack_megabytes = 2000;
         s.chunk_threshold_megabytes = 0;
         s.chunk_payload_chars = 50;
         s.chunk_interval_ms = 99999;
@@ -599,7 +599,7 @@ mod tests {
         assert_eq!(n.image_encoding, "auto");
         assert_eq!(n.jpeg_quality, 40);
         assert_eq!(n.max_image_dimension, 0);
-        assert_eq!(n.max_auto_pack_megabytes, 100);
+        assert_eq!(n.max_auto_pack_megabytes, 1024);
         assert_eq!(n.chunk_threshold_megabytes, 1);
         assert_eq!(n.chunk_payload_chars, 10_000);
         assert_eq!(n.chunk_interval_ms, 5000);
@@ -656,6 +656,8 @@ mod tests {
         assert!(!s.auto_pack_files);
         assert!(s.auto_pack_images); // 缺省默认
         assert_eq!(s.chunk_interval_ms, 300);
+        assert_eq!(s.chunk_threshold_megabytes, 25);
+        assert_eq!(s.chunk_payload_chars, 5 * 1024 * 1024);
         // 非法枚举 → 默认；数值越界 → 夹取
         let json = r#"{"mode":"nope","imageEncoding":"webp","jpegQuality":500,"maxImageDimension":-1,"receiveRetentionDays":5}"#;
         let s = parse_settings_bytes(json.as_bytes()).unwrap();
@@ -730,13 +732,13 @@ mod tests {
         )
         .unwrap();
         assert!(s.chunking_enabled);
-        assert_eq!(s.chunk_payload_chars, 3_145_728);
+        assert_eq!(s.chunk_payload_chars, 5 * 1024 * 1024);
         assert_eq!(s.chunk_interval_ms, 300);
         // 2) 很旧文件显式 chunkingEnabled=false → 仍升级为 true
         let s = parse_settings_bytes(br#"{"chunkingEnabled":false,"chunkPayloadChars":1000000}"#)
             .unwrap();
         assert!(s.chunking_enabled);
-        assert_eq!(s.chunk_payload_chars, 3_145_728);
+        assert_eq!(s.chunk_payload_chars, 5 * 1024 * 1024);
         // 3) 很旧文件显式 chunkingEnabled=true 保持；自定义 payload 不升级
         let s = parse_settings_bytes(
             br#"{"chunkingEnabled":true,"chunkPayloadChars":2000000,"chunkIntervalMs":450}"#,
@@ -747,18 +749,18 @@ mod tests {
         assert_eq!(s.chunk_interval_ms, 450);
         // 4) 有 chunkRepeatRounds（无 threshold）→ modernFile：chunkingEnabled=false 保持
         let s = parse_settings_bytes(
-            br#"{"chunkRepeatRounds":2,"chunkingEnabled":false,"chunkPayloadChars":5242880}"#,
+            br#"{"chunkRepeatRounds":2,"chunkingEnabled":false,"chunkPayloadChars":1000000}"#,
         )
         .unwrap();
         assert!(!s.chunking_enabled);
-        assert_eq!(s.chunk_payload_chars, 3_145_728); // 仍无 threshold → 旧默认升级
-                                                      // 5) 当前格式（有 threshold）：chunkingEnabled=false 保持；旧默认 payload 不升级
+        assert_eq!(s.chunk_payload_chars, 5 * 1024 * 1024); // 仍无 threshold → 旧默认升级
+                                                            // 5) 当前格式（有 threshold）：chunkingEnabled=false 保持；旧默认 payload 不升级
         let s =
             parse_settings_bytes(br#"{"chunkThresholdMegabytes":20,"chunkingEnabled":0}"#).unwrap();
         assert!(!s.chunking_enabled);
-        let s = parse_settings_bytes(br#"{"chunkThresholdMegabytes":20,"chunkingEnabled":false,"chunkPayloadChars":5242880}"#).unwrap();
+        let s = parse_settings_bytes(br#"{"chunkThresholdMegabytes":20,"chunkingEnabled":false,"chunkPayloadChars":6291456}"#).unwrap();
         assert!(!s.chunking_enabled);
-        assert_eq!(s.chunk_payload_chars, 5_242_880);
+        assert_eq!(s.chunk_payload_chars, 6_291_456);
         // 6) 当前格式里 chunkIntervalMs 500/800 仍然升级为 300
         for old in [500, 800] {
             let json = format!(r#"{{"chunkThresholdMegabytes":20,"chunkIntervalMs":{old}}}"#);

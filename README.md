@@ -129,6 +129,7 @@ CHANGELOG.md                          版本变更记录
 
 - [`docs/tauri/TECH_PLAN.md`](docs/tauri/TECH_PLAN.md)：架构、协议对照、平台适配、IPC 与构建（规划设计稿，实际实现以 `desktop/` 为准）
 - [`docs/tauri/UI_DESIGN.md`](docs/tauri/UI_DESIGN.md) 与 [`docs/tauri/prototype/`](docs/tauri/prototype/)：界面设计与可交互原型
+- [`docs/tauri/UX_V3_DRAFT.md`](docs/tauri/UX_V3_DRAFT.md)：**待确认**的 UX V3 体验修订草案（精简文案、异步反馈、最近接收、新标志、托盘菜单、「Powered by jingzhi」签名；界面与异步交互仅原型，生产仅已同步明确要求的默认参数与上限）
 - [`docs/tauri/APP_IPC.md`](docs/tauri/APP_IPC.md)：壳层命令与事件契约
 - [`docs/tauri/DEV_API.md`](docs/tauri/DEV_API.md)：`clip-core` 对外 API、平台 trait 与调用示例
 - [`docs/tauri/GOLDEN.md`](docs/tauri/GOLDEN.md)：冻结 golden 向量、Rust 回归测试与协议兼容性差异

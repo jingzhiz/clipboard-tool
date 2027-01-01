@@ -22,7 +22,7 @@ export interface NumericSpec {
 export const NUMERIC_SPECS = {
   jpegQuality: { min: 40, max: 100, integer: true, decimals: 0, inputmode: "numeric", step: "1", unit: "%" },
   maxImageDimension: { min: 0, max: 16384, integer: true, decimals: 0, inputmode: "numeric", step: "64", unit: "px" },
-  maxAutoPackMegabytes: { min: 1, max: 100, integer: true, decimals: 0, inputmode: "numeric", step: "1", unit: "MB" },
+  maxAutoPackMegabytes: { min: 1, max: 1024, integer: true, decimals: 0, inputmode: "numeric", step: "1", unit: "MB" },
   chunkThresholdMegabytes: { min: 1, max: 100, integer: true, decimals: 0, inputmode: "numeric", step: "1", unit: "MB" },
   chunkPayloadMb: { min: 1, max: 20, integer: false, decimals: 2, inputmode: "decimal", step: "0.1", unit: "MB" },
 } as const satisfies Record<string, NumericSpec>;
@@ -125,7 +125,7 @@ function boolOr(v: unknown, fallback: boolean): boolean {
 
 /**
  * Defensive mock-side normalisation mirroring the backend's documented clamps
- * (40–100 / 0–16384 / 1–100 / 10000–20971520 / 200–5000). The real backend
+ * (40–100 / 0–16384 / 1–1024 / 1–100 / 10000–20971520 / 200–5000). The real backend
  * always stays the source of truth.
  */
 export function normalizeSettings(raw: Partial<Settings> | null | undefined): Settings {
@@ -139,7 +139,7 @@ export function normalizeSettings(raw: Partial<Settings> | null | undefined): Se
     imageEncoding: enc === "auto" || enc === "png" || enc === "jpeg" ? enc : DEFAULTS.imageEncoding,
     jpegQuality: clampInt(r.jpegQuality, 40, 100, DEFAULTS.jpegQuality),
     maxImageDimension: clampInt(r.maxImageDimension, 0, 16384, DEFAULTS.maxImageDimension),
-    maxAutoPackMegabytes: clampInt(r.maxAutoPackMegabytes, 1, 100, DEFAULTS.maxAutoPackMegabytes),
+    maxAutoPackMegabytes: clampInt(r.maxAutoPackMegabytes, 1, 1024, DEFAULTS.maxAutoPackMegabytes),
     chunkingEnabled: boolOr(r.chunkingEnabled, DEFAULTS.chunkingEnabled),
     chunkThresholdMegabytes: clampInt(r.chunkThresholdMegabytes, 1, 100, DEFAULTS.chunkThresholdMegabytes),
     chunkPayloadChars: clampInt(r.chunkPayloadChars, 10000, 20971520, DEFAULTS.chunkPayloadChars),

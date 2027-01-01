@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-labelledby="cb-logo-title cb-logo-desc">
+  <title id="cb-logo-title">剪贴桥 ClipboardBridge</title>
+  <desc id="cb-logo-desc">两枚白色圆角端点，由一条暖橙色桥线相连。</desc>
+  <defs>
+    <!-- Deep cobalt field: cool sky highlight at top-left, ink at bottom-right -->
+    <linearGradient id="cb-bg" x1="7" y1="3" x2="57" y2="62" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#58AEFF"/>
+      <stop offset=".44" stop-color="#2870F5"/>
+      <stop offset="1" stop-color="#1338B8"/>
+    </linearGradient>
+    <radialGradient id="cb-glow" cx="13" cy="4" r="48" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#DDF3FF" stop-opacity=".58"/>
+      <stop offset=".56" stop-color="#DDF3FF" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- The warm bridge line: clipboard content / the human action -->
+    <linearGradient id="cb-orange" x1="21" y1="28" x2="43" y2="36" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFE0A3"/>
+      <stop offset=".38" stop-color="#FFB35C"/>
+      <stop offset="1" stop-color="#FF7D2E"/>
+    </linearGradient>
+
+    <!-- Two white end-points: subtly shaded to read as soft paper tiles -->
+    <linearGradient id="cb-paper" x1="0" y1="16" x2="0" y2="48" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#F1F7FF"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Squircle tile -->
+  <rect width="64" height="64" rx="18" fill="url(#cb-bg)"/>
+  <rect width="64" height="64" rx="18" fill="url(#cb-glow)"/>
+
+  <!-- Two paper endpoints -->
+  <rect x="12" y="17" width="15" height="30" rx="7.5" fill="url(#cb-paper)"/>
+  <rect x="37" y="17" width="15" height="30" rx="7.5" fill="url(#cb-paper)"/>
+
+  <!-- One warm line joining both ends -->
+  <rect x="21" y="28.5" width="22" height="7" rx="3.5" fill="url(#cb-orange)"/>
+  <rect x="24" y="29.65" width="16" height="1.5" rx=".75" fill="#FFFFFF" opacity=".30"/>
+</svg>

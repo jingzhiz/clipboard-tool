@@ -315,13 +315,13 @@ actor 用有界/背压的通道收消息：`ClipboardEvent(Seq)`、`ReadResult`�
 
 ```text
 mode="receiver"; autoPackFiles=true; autoPackImages=true; imageEncoding="auto"; jpegQuality=90; maxImageDimension=0;
-maxAutoPackMegabytes=50; chunkingEnabled=true; chunkThresholdMegabytes=10; chunkPayloadChars=3145728; chunkIntervalMs=300;
+maxAutoPackMegabytes=50; chunkingEnabled=true; chunkThresholdMegabytes=25; chunkPayloadChars=5242880; chunkIntervalMs=300;
 textOnlyClipboardWrite=true; restoreNativeAfterSend=true; autoRestoreOnReceive=true; receiveRetentionDays=3; autoStart=false; allowExecutablePaste=false
 ```
 
 - 全部 JSON 键为**小写 camelCase**，与上列完全一致（`AppSettings.cs` 的 `DataMember(Name=...)`）；Rust serde 用 `#[serde(rename_all="camelCase", default)]` 并对每个字段单独校验，不要因一个字段类型错把整个对象 panic。文件整体非法 JSON/非 UTF-8→默认值；容忍 UTF-8 BOM；单字段缺失→该字段默认（C# DTO 可空逐个覆盖，`SettingsStore.cs:69-192`）。
-- `mode∈{sender,receiver}`，否则 `receiver`；`imageEncoding∈{auto,png,jpeg}`，否则 `auto`；`jpegQuality∈[40,100]`；`maxImageDimension∈[0,16384]`；`maxAutoPackMegabytes∈[1,100]`；`chunkThresholdMegabytes∈[1,100]`；`chunkPayloadChars∈[10000, 20971520]`（20 MiB 字符）；`chunkIntervalMs∈[200,5000]`（界面不再暴露，仍读取/保存）；`receiveRetentionDays∈{3,7,30}` 否则 3；布尔项保持布尔（类型错则用默认/字段级回退，W1 用 golden 确认 C# DataContract 对类型错的实际行为，不扩大容忍）。C# 的 `Normalize` 对越界值**夹取**而非回默认（`SettingsStore.cs:298-317`）；Rust 必须照做。
-- **旧格式升级**（逐行对应 `SettingsStore.cs:125-170`）：旧 `chunkRepeatRounds` 只作“上一版文件”标记，读取后**丢弃、永不写回**。`currentFormat = 有 chunkThresholdMegabytes`；`modernFile = currentFormat || 有 chunkRepeatRounds`。若 `!modernFile` **且** `chunkingEnabled` 缺失或为 false → 升级为 true（新默认自动分块）。若 `!currentFormat` 且旧 `chunkPayloadChars` 等于 `5*1048576`、`1000000` 或 `300000` → 升为 3,145,728；若 `chunkIntervalMs` 等于 500 或 800 → 升为 300。已有 threshold 字段的现代文件、或用户自定义的其他值，不改。注意顺序：升级在 Normalize 夹取之前，以旧原始值为准。旧 `receiverHotkey`、`restoreClipboardAfterPaste` 读取后忽略；新文件不写它们。 
+- `mode∈{sender,receiver}`，否则 `receiver`；`imageEncoding∈{auto,png,jpeg}`，否则 `auto`；`jpegQuality∈[40,100]`；`maxImageDimension∈[0,16384]`；`maxAutoPackMegabytes∈[1,1024]`；`chunkThresholdMegabytes∈[1,100]`；`chunkPayloadChars∈[10000, 20971520]`（20 MiB 字符）；`chunkIntervalMs∈[200,5000]`（界面不再暴露，仍读取/保存）；`receiveRetentionDays∈{3,7,30}` 否则 3；布尔项保持布尔（类型错则用默认/字段级回退）。对越界值**夹取**而非回默认；当前实现由产品评审把自动打包上限扩到 1024、分块默认调为阈值 25 MiB / 每块 5 MiB（相对 C# 旧默认 10 / 3 的有意调整，见 PRD §4.6）。
+- **旧格式升级**（起点对应历史 C# 规则，当前 Rust 默认按上文调整）：旧 `chunkRepeatRounds` 只作“上一版文件”标记，读取后**丢弃、永不写回**。`currentFormat = 有 chunkThresholdMegabytes`；`modernFile = currentFormat || 有 chunkRepeatRounds`。若 `!modernFile` **且** `chunkingEnabled` 缺失或为 false → 升级为 true（新默认自动分块）。若 `!currentFormat` 且旧 `chunkPayloadChars` 等于 `5*1048576`、`1000000` 或 `300000` → 升为当前默认 5,242,880；若 `chunkIntervalMs` 等于 500 或 800 → 升为 300。已有 threshold 字段的现代文件、或用户自定义的其他值，不改。注意顺序：升级在 Normalize 夹取之前，以旧原始值为准。旧 `receiverHotkey`、`restoreClipboardAfterPaste` 读取后忽略；新文件不写它们。
 - **保存**：`serde_json::to_vec`（无 BOM）→ 临时文件 `<path>.tmp`（create_new/独立随机后缀更好）→ `sync_all` → rename 覆盖（Windows 上 `ReplaceFileW`/先删再 rename 的兼容路径；mac rename 原子）。父目录自动创建。任何失败清临时文件并保留旧配置完整。`SettingsStore` 的读永不在缺失/损坏时抛异常；写失败向命令返回错误；不要使用 `tauri-plugin-store`（避免前端可写/不同格式）。
 - `CLIPBOARD_BRIDGE_DATA` 在 macOS 测试/CI 也用同名。日志路径由数据目录派生；打开目录用绝对路径。
 

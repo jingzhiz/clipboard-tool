@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="dsh-design" content="desktop 1360x1240">
+  <meta name="description" content="剪贴桥 UX 修订草案 · 异步反馈状态：准备中与已准备好是同一条 Toast 的原地更新（加载态至少 500 ms），分块进行中、中断、上限与可执行文件提示；去掉多余品牌和端标签，以颜色和图标区分">
+  <title>UX 草案 · 反馈状态 · 剪贴桥</title>
+  <link rel="stylesheet" href="../tokens.css">
+  <link rel="stylesheet" href="../ui.css">
+  <link rel="stylesheet" href="../overlays.css">
+  <link rel="stylesheet" href="ux-v3.css">
+</head>
+<body class="canvas overlay-board toast-board ux-states-board">
+  <svg class="svg-sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5l10 -10"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17.2h.01"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l9 5l-9 5l-9 -5z"/><path d="M3 13l9 5l9 -5"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 5 -3.4 8 -8 9c-4.6 -1 -8 -4 -8 -9v-6z"/><path d="M9 12l2 2l4 -4"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h4l3 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-11a2 2 0 0 1 2 -2"/></symbol>
+  </svg>
+
+  <main style="display:flex; flex-direction:column; gap:14px; width:100%;">
+    <div class="specimen-meta">
+      <span class="specimen-index">V3-03</span>
+      <span class="specimen-title">反馈状态 · 异步准备 / 分块 / 中断与失败</span>
+      <span class="specimen-sep" aria-hidden="true"></span>
+      <span class="specimen-note">体验修订草案 · 橙色发送，蓝色接收</span>
+      <span class="maker-signature maker-signature--meta" aria-label="Powered by jingzhi">
+        <span class="maker-mark" aria-hidden="true">JZ</span>
+        <span class="maker-copy" aria-hidden="true">
+          <span class="maker-kicker">Powered by</span>
+          <span class="maker-name">jingzhi</span>
+        </span>
+      </span>
+    </div>
+
+    <div class="toast-samples">
+      <!-- ① 准备中 -->
+      <article class="toast-sample" aria-label="准备中">
+        <div class="toast-stage" data-mode="sender">
+          <div class="toast toast--progress" role="status" aria-live="polite">
+            <span class="toast-icon" aria-hidden="true"><svg class="icon"><use href="#i-refresh"/></svg></span>
+            <div class="toast-content">
+              <strong class="toast-title">正在准备「产品演示.mp4」</strong>
+              <p class="toast-body">不影响本机粘贴，准备好会提示你。</p>
+              <div class="toast-progress" aria-hidden="true"><span></span></div>
+            </div>
+            <button class="toast-close" type="button" aria-label="关闭通知"><svg class="icon"><use href="#i-x"/></svg></button>
+          </div>
+        </div>
+        <div class="sample-caption"><strong>① 准备中</strong><span>同一条 Toast 的加载态：立即出现并至少展示 500 ms；准备完成不另弹通知。</span></div>
+      </article>
+
+      <!-- ② 已准备好 -->
+      <article class="toast-sample" aria-label="已准备好">
+        <div class="toast-stage" data-mode="sender">
+          <div class="toast" role="status" aria-live="polite">
+            <span class="toast-icon" aria-hidden="true"><svg class="icon"><use href="#i-check"/></svg></span>
+            <div class="toast-content">
+              <strong class="toast-title">「设计稿.zip」已准备好</strong>
+              <p class="toast-body">已放入剪贴板，等待通道同步；本机粘贴仍是原文件。</p>
+            </div>
+            <button class="toast-close" type="button" aria-label="关闭通知"><svg class="icon"><use href="#i-x"/></svg></button>
+          </div>
+        </div>
+        <div class="sample-caption"><strong>② 已准备好</strong><span>仍然是①那条 Toast，原地更新为结果（快速任务等满 500 ms 再切换）；没有回执，不说「已送达」。</span></div>
+      </article>
+
+      <!-- ③ 分块进行中 -->
+      <article class="toast-sample" aria-label="分块进行中">
+        <div class="toast-stage" data-mode="sender">
+          <div class="toast send-progress-panel" role="status" aria-live="polite">
+            <span class="toast-icon" aria-hidden="true"><svg class="icon"><use href="#i-layers"/></svg></span>
+            <div class="toast-content">
+              <div class="send-progress-head">
+                <strong class="toast-title">正在准备「产品演示.mp4」</strong>
+                <span class="send-count">3 / 8 块</span>
+              </div>
+              <p class="toast-body">本机仍可照常粘贴。</p>
+              <div class="send-meter" role="progressbar" aria-valuemin="0" aria-valuemax="8" aria-valuenow="3" aria-label="已准备 3 块，共 8 块"><span></span></div>
+              <p class="send-note"><svg class="icon" aria-hidden="true"><use href="#i-info"/></svg>完成前请先不要复制新内容。</p>
+              <div class="send-actions"><button class="inline-btn" type="button">停止发送</button></div>
+            </div>
+          </div>
+        </div>
+        <div class="sample-caption"><strong>③ 分块进行中</strong><span>持续显示进度，可停止；不发 toast 刷屏。</span></div>
+      </article>
+
+      <!-- ④ 分块被中断 -->
+      <article class="toast-sample" aria-label="分块已停止">
+        <div class="toast-stage" data-mode="sender">
+          <div class="toast toast--danger" role="alert" aria-live="assertive">
+            <span class="toast-icon" aria-hidden="true"><svg class="icon"><use href="#i-alert"/></svg></span>
+            <div class="toast-content">
+              <strong class="toast-title">分块已停止</strong>
+              <p class="toast-body">「产品演示.mp4」只准备了 3/8 块，可能缺块。请重新复制该文件再发。</p>
+            </div>
+            <button class="toast-close" type="button" aria-label="关闭通知"><svg class="icon"><use href="#i-x"/></svg></button>
+          </div>
+        </div>
+        <div class="sample-caption"><strong>④ 分块被中断</strong><span>新复制立即生效；说明可能缺块和怎么重试。</span></div>
+      </article>
+
+      <!-- ⑤ 超出打包上限 -->
+      <article class="toast-sample" aria-label="文件太大，未准备">
+        <div class="toast-stage" data-mode="sender">
+          <div class="toast toast--danger" role="alert" aria-live="assertive">
+            <span class="toast-icon" aria-hidden="true"><svg class="icon"><use href="#i-alert"/></svg></span>
+            <div class="toast-content">
+              <strong class="toast-title">文件太大，未准备跨网内容</strong>
+              <p class="toast-body">「release.zip」292 MB，超过 50 MB 上限。本机仍可粘贴原文件。</p>
+              <div class="toast-action-row"><button class="toast-link-btn" type="button">调整上限</button></div>
+            </div>
+            <button class="toast-close" type="button" aria-label="关闭通知"><svg class="icon"><use href="#i-x"/></svg></button>
+          </div>
+        </div>
+        <div class="sample-caption"><strong>⑤ 超出上限</strong><span>给出实际大小、上限与本机不受影响，可直达设置。</span></div>
+      </article>
+
+      <!-- ⑥ 可执行文件包只保存 -->
+      <article class="toast-sample" aria-label="已保存但未写回">
+        <div class="toast-stage" data-mode="receiver">
+          <div class="toast toast--warning" role="alert" aria-live="assertive">
+            <span class="toast-icon" aria-hidden="true"><svg class="icon"><use href="#i-shield"/></svg></span>
+            <div class="toast-content">
+              <strong class="toast-title">已保存，未写回剪贴板</strong>
+              <p class="toast-body">「安装工具.exe」含可执行文件，已存入接收目录。</p>
+              <div class="toast-action-row"><button class="toast-link-btn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg>打开位置</button></div>
+            </div>
+            <button class="toast-close" type="button" aria-label="关闭通知"><svg class="icon"><use href="#i-x"/></svg></button>
+          </div>
+        </div>
+        <div class="sample-caption"><strong>⑥ 含可执行文件</strong><span>只保存不写回；说明原因，并提供打开位置。</span></div>
+      </article>
+
+      <!-- ⑦ 接收完成 -->
+      <article class="toast-sample" aria-label="接收完成">
+        <div class="toast-stage" data-mode="receiver">
+          <div class="toast" role="status" aria-live="polite">
+            <span class="toast-icon" aria-hidden="true"><svg class="icon"><use href="#i-check"/></svg></span>
+            <div class="toast-content">
+              <strong class="toast-title">已收到「产品演示.mp4」</strong>
+              <p class="toast-body">已放进剪贴板，直接粘贴。</p>
+            </div>
+            <button class="toast-close" type="button" aria-label="关闭通知"><svg class="icon"><use href="#i-x"/></svg></button>
+          </div>
+        </div>
+        <div class="sample-caption"><strong>⑦ 接收完成</strong><span>蓝色与图标足够识别来向，不再写「剪贴桥 · 接收端」。</span></div>
+      </article>
+
+      <!-- ⑧ 再次粘贴 -->
+      <article class="toast-sample" aria-label="已重新放入剪贴板">
+        <div class="toast-stage" data-mode="receiver">
+          <div class="toast" role="status" aria-live="polite">
+            <span class="toast-icon" aria-hidden="true"><svg class="icon"><use href="#i-check"/></svg></span>
+            <div class="toast-content">
+              <strong class="toast-title">已重新放入剪贴板</strong>
+              <p class="toast-body">「设计稿.zip」可以直接粘贴。</p>
+            </div>
+            <button class="toast-close" type="button" aria-label="关闭通知"><svg class="icon"><use href="#i-x"/></svg></button>
+          </div>
+        </div>
+        <div class="sample-caption"><strong>⑧ 再次粘贴</strong><span>操作结果简短反馈，不重复品牌和来向。</span></div>
+      </article>
+    </div>
+  </main>
+</body>
+</html>

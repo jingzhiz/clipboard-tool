@@ -1,0 +1,177 @@
+/* UX V3 · 托盘菜单修订层
+   在旧 overlays.css 的桌面场景上叠加，只改 V3 托盘页：
+   - 说明从桌面内挪到桌面外，避免像产品内浮层
+   - 菜单去掉（外网）/（内网）、跨角色的灰置动作与「关闭（退出）」绕口文案
+   - 方向不再放进菜单：去掉发送端/接收端切换项，仅由任务栏托盘图标的色点区分
+   - 任务栏托盘图标换新标志 + 模式色点；菜单只保留该角色当前可执行的动作
+   真实菜单仍是系统原生菜单；这里的浅色菜单是外观近似示意。 */
+
+.tray-v3.tray-board {
+  width: 1360px;
+  height: 858px;
+}
+
+.tray-v3 .two-up {
+  align-items: start;
+}
+
+.tray-v3 .tray-col {
+  width: 636px;
+  min-width: 0;
+}
+
+/* 评审用场景说明：在桌面之外，不属于应用 UI */
+.tray-v3 .tray-caption {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 22px;
+  margin-bottom: 8px;
+  padding-left: 2px;
+  color: #566e87;
+  font-size: 12px;
+  line-height: 22px;
+  white-space: nowrap;
+}
+
+.tray-v3 .tray-caption b {
+  color: #213c59;
+  font-weight: 670;
+}
+
+.tray-v3 .tray-badge {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  height: 21px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.04em;
+}
+
+.tray-v3 .tray-badge--receiver {
+  color: #1250c2;
+  background: #e7f1ff;
+  box-shadow: inset 0 0 0 1px rgba(23, 100, 232, 0.12);
+}
+
+.tray-v3 .tray-badge--sender {
+  color: #b9500d;
+  background: #fff0e0;
+  box-shadow: inset 0 0 0 1px rgba(230, 106, 25, 0.13);
+}
+
+/* 桌面场景略矮 30px，把说明行留在桌面外；总高与旧版一致 */
+.tray-v3.tray-board .desktop-scene {
+  height: 738px;
+}
+
+/* 墙纸比重制前更克制：保留冷暖两种氛围与抽象光带，减弱高饱和色团 */
+.tray-v3 .desktop-scene {
+  --bloom-a: rgba(67, 149, 255, 0.58);
+  --bloom-b: rgba(102, 104, 255, 0.36);
+  --bloom-c: rgba(54, 194, 210, 0.26);
+  --base-a: #081730;
+  --base-b: #102d5c;
+  --ribbon-a: rgba(73, 167, 255, 0.62);
+  --ribbon-b: rgba(121, 107, 255, 0.42);
+  --mode-dot: #58b0ff;
+  box-shadow:
+    0 2px 4px rgba(12, 33, 64, 0.16),
+    0 24px 48px -28px rgba(12, 33, 64, 0.62);
+}
+
+.tray-v3 .desktop-scene.scene-sender {
+  --bloom-a: rgba(255, 143, 83, 0.5);
+  --bloom-b: rgba(255, 196, 120, 0.26);
+  --bloom-c: rgba(102, 112, 255, 0.32);
+  --base-a: #0c1931;
+  --base-b: #20274f;
+  --ribbon-a: rgba(255, 154, 93, 0.56);
+  --ribbon-b: rgba(255, 205, 136, 0.38);
+  --mode-dot: #ffa358;
+}
+
+/* 任务栏托盘：直接展示新 JZ 双端标志，右下角只保留一个模式色点 */
+.tray-v3 .tb-tray-app {
+  width: 32px;
+  height: 32px;
+  margin: 0 2px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.tray-v3 .tb-tray-app .tray-logo {
+  display: block;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  filter: drop-shadow(0 2px 3px rgba(4, 16, 36, 0.34));
+}
+
+.tray-v3 .tb-tray-app .mode-dot {
+  right: 1px;
+  bottom: 1px;
+  width: 9px;
+  height: 9px;
+  border: 2px solid #10223d;
+}
+
+/* 原生外观近似的托盘菜单：更松的圆角、干净的字重层级、浅玻璃底 */
+.tray-v3 .tray-menu {
+  right: 16px;
+  bottom: 58px;
+  /* 306px × 0.85 ≈ 260px：去掉模式切换后收紧菜单宽度 */
+  width: 260px;
+  padding: 7px;
+  border: 1px solid rgba(15, 33, 58, 0.12);
+  border-radius: 14px;
+  background: rgba(252, 253, 255, 0.975);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.76),
+    0 2px 5px rgba(6, 18, 38, 0.14),
+    0 28px 54px -12px rgba(5, 18, 42, 0.55);
+  color: #1a314b;
+  backdrop-filter: blur(24px) saturate(140%);
+}
+
+.tray-v3 .menu-item {
+  gap: 8px;
+  height: 37px;
+  padding: 0 11px 0 8px;
+  border-radius: 8px;
+  color: #1a314b;
+  font-size: 13px;
+  font-weight: 480;
+  letter-spacing: 0.006em;
+}
+
+.tray-v3 .menu-glyph {
+  width: 21px;
+  height: 21px;
+  color: #516b86;
+}
+
+.tray-v3 .menu-glyph .icon {
+  width: 16.5px;
+  height: 16.5px;
+  stroke-width: 1.9;
+}
+
+.tray-v3 .menu-item:hover:not(:disabled) {
+  background: #e9f2fe;
+}
+
+.tray-v3 .menu-item:active:not(:disabled) {
+  background: #dbe9fc;
+}
+
+.tray-v3 .menu-sep {
+  height: 1px;
+  margin: 6px 8px;
+  background: rgba(19, 36, 59, 0.085);
+}
