@@ -17,6 +17,9 @@ pub const PROGRESS_WIDTH: f64 = 360.0;
 pub const PROGRESS_HEIGHT: f64 = 180.0;
 pub const TOAST_WIDTH: f64 = 412.0;
 pub const TOAST_HEIGHT: f64 = 116.0;
+/// Transparent breathing room around the toast bubble so its CSS shadow can render.
+const TOAST_SHADOW_PAD: f64 = 12.0;
+const TOAST_WINDOW_WIDTH: f64 = TOAST_WIDTH + TOAST_SHADOW_PAD * 2.0;
 
 /// Logical margin from the primary monitor's work-area edges.
 const OVERLAY_MARGIN: f64 = 16.0;
@@ -78,7 +81,7 @@ fn create_progress(app: &AppHandle) -> Result<(), String> {
 fn create_toast(app: &AppHandle) -> Result<(), String> {
     let win = WebviewWindowBuilder::new(app, TOAST, app_url(TOAST))
         .title("ClipboardBridge")
-        .inner_size(TOAST_WIDTH, TOAST_HEIGHT)
+        .inner_size(TOAST_WINDOW_WIDTH, TOAST_HEIGHT + TOAST_SHADOW_PAD * 2.0)
         .decorations(false)
         .always_on_top(true)
         .skip_taskbar(true)
@@ -119,7 +122,7 @@ fn position_overlay(win: &WebviewWindow, slot: OverlaySlot, stack_above_progress
         .map(|size| (size.width as f64 / scale, size.height as f64 / scale))
         .unwrap_or_else(|_| match slot {
             OverlaySlot::Progress => (PROGRESS_WIDTH, PROGRESS_HEIGHT),
-            OverlaySlot::Toast => (TOAST_WIDTH, TOAST_HEIGHT),
+            OverlaySlot::Toast => (TOAST_WINDOW_WIDTH, TOAST_HEIGHT + TOAST_SHADOW_PAD * 2.0),
         });
     let (w, h) = (
         (logical_w * scale).round() as i32,
@@ -135,7 +138,16 @@ fn position_overlay(win: &WebviewWindow, slot: OverlaySlot, stack_above_progress
         return;
     };
     let work = monitor.work_area();
-    let margin = (OVERLAY_MARGIN * scale).round() as i32;
+    // The toast window is larger than its visible bubble by TOAST_SHADOW_PAD.
+    // Compensate so the bubble itself keeps the same 16px work-area margin.
+    let margin = ((OVERLAY_MARGIN
+        - if slot == OverlaySlot::Toast {
+            TOAST_SHADOW_PAD
+        } else {
+            0.0
+        })
+        * scale)
+        .round() as i32;
     let lift = if stack_above_progress {
         ((PROGRESS_HEIGHT + TOAST_STACK_GAP) * scale).round() as i32
     } else {
@@ -211,7 +223,8 @@ pub fn show_toast(app: &AppHandle) {
     }
 }
 
-/// Resize and re-anchor the adaptive toast window (content measured by the webview).
+/// Resize and re-anchor the adaptive toast window. `height` is the visible bubble height
+/// (border-box, measured by the webview); transparent shadow padding is added here.
 pub fn resize_toast(app: &AppHandle, height: f64) {
     let Some(win) = app.get_webview_window(TOAST) else {
         return;
@@ -221,7 +234,8 @@ pub fn resize_toast(app: &AppHandle, height: f64) {
     } else {
         TOAST_HEIGHT
     };
-    if let Err(e) = win.set_size(LogicalSize::new(TOAST_WIDTH, height)) {
+    let window_height = height + TOAST_SHADOW_PAD * 2.0;
+    if let Err(e) = win.set_size(LogicalSize::new(TOAST_WINDOW_WIDTH, window_height)) {
         crate::logging::warn("window", &format!("resize toast failed: {e}"));
         return;
     }

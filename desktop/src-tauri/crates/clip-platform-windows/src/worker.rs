@@ -10,14 +10,14 @@
 //! - `shutdown`/Drop：丢弃请求发送端、`RemoveClipboardFormatListener`、`PostMessage(WM_QUIT)`、join；
 //!   可重复调用。工作线程退出前会把队列里未处理的请求回成错误，等待方不会永久阻塞。
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::ffi::{c_void, OsString};
 use std::io;
 use std::mem::size_of;
 use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::ptr;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -30,14 +30,14 @@ use clip_core::model::{
 };
 use image::{codecs::png::PngEncoder, ExtendedColorType, ImageEncoder};
 use windows_sys::Win32::Foundation::{
-    GetLastError, GlobalFree, ERROR_CLASS_ALREADY_EXISTS, HANDLE, HGLOBAL, HWND, LPARAM, LRESULT,
-    WPARAM,
+    GetLastError, GlobalFree, SetLastError, ERROR_CLASS_ALREADY_EXISTS, HANDLE, HGLOBAL, HWND,
+    LPARAM, LRESULT, WPARAM,
 };
 use windows_sys::Win32::Globalization::MultiByteToWideChar;
 use windows_sys::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows_sys::Win32::System::DataExchange::{
     AddClipboardFormatListener, CloseClipboard, EmptyClipboard, EnumClipboardFormats,
-    GetClipboardData, GetClipboardFormatNameW, GetClipboardSequenceNumber,
+    GetClipboardData, GetClipboardFormatNameW, GetClipboardOwner, GetClipboardSequenceNumber,
     IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW,
     RemoveClipboardFormatListener, SetClipboardData,
 };
@@ -51,8 +51,8 @@ use windows_sys::Win32::System::Memory::{
 use windows_sys::Win32::UI::Shell::{DragQueryFileW, HDROP};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW, PostMessageW,
-    RegisterClassExW, TranslateMessage, MSG, WM_APP, WM_CLIPBOARDUPDATE, WM_QUIT, WNDCLASSEXW,
-    WS_EX_TOOLWINDOW, WS_OVERLAPPED,
+    RegisterClassExW, TranslateMessage, MSG, WM_APP, WM_CLIPBOARDUPDATE, WM_DESTROYCLIPBOARD,
+    WM_QUIT, WM_RENDERALLFORMATS, WM_RENDERFORMAT, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_OVERLAPPED,
 };
 
 // ---------------------------------------------------------------------------
@@ -102,6 +102,11 @@ const RICH_FORMAT_NAMES: [&str; 7] = [
 thread_local! {
     /// 当前线程是否为本 crate 的剪贴板工作线程（用于避免在 on_change 回调里自等/自 join）。
     static ON_WORKER_THREAD: Cell<bool> = const { Cell::new(false) };
+    /// UTF-16LE bytes of the deferred envelope. Windows asks for them in WM_RENDERFORMAT
+    /// when the first consumer reads CF_UNICODETEXT.
+    static DEFERRED_TEXT: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
+    /// Worker-thread handle used to publish the sequence created by that materialization.
+    static DEFERRED_RENDER_SIGNAL: RefCell<Option<Arc<AtomicU64>>> = const { RefCell::new(None) };
 }
 
 fn is_on_worker_thread() -> bool {
@@ -163,6 +168,8 @@ struct Inner {
     /// 隐藏窗口句柄（`isize` 存储；关闭后不置 0，重复关闭靠 `closed` 标志避免重复投递）。
     hwnd: AtomicIsize,
     closed: AtomicBool,
+    /// Sequence of the last deferred text materialization; 0 means none pending.
+    deferred_render_seq: Arc<AtomicU64>,
 }
 
 impl Inner {
@@ -277,9 +284,11 @@ impl WindowsClipboard {
     {
         let (request_tx, request_rx) = mpsc::channel::<Request>();
         let (ready_tx, ready_rx) = mpsc::channel::<Result<isize, PlatformError>>();
+        let deferred_render_seq = Arc::new(AtomicU64::new(0));
+        let render_signal = deferred_render_seq.clone();
         let handle = thread::Builder::new()
             .name("clip-platform-windows".to_string())
-            .spawn(move || worker_main(request_rx, ready_tx, Box::new(on_change)))
+            .spawn(move || worker_main(request_rx, ready_tx, Box::new(on_change), render_signal))
             .map_err(|err| PlatformError::new(format!("创建剪贴板工作线程失败：{err}")))?;
 
         match ready_rx.recv() {
@@ -289,6 +298,7 @@ impl WindowsClipboard {
                     thread: Mutex::new(Some(handle)),
                     hwnd: AtomicIsize::new(hwnd),
                     closed: AtomicBool::new(false),
+                    deferred_render_seq,
                 }),
             }),
             Ok(Err(err)) => {
@@ -306,6 +316,12 @@ impl WindowsClipboard {
     /// 当前系统剪贴板序列号（直接调用 `GetClipboardSequenceNumber`，线程安全；不经过工作线程）。
     pub fn change_count(&self) -> Result<Seq, PlatformError> {
         Ok(current_sequence())
+    }
+
+    /// 取走最近一次延迟渲染产生的序列号（读取即清空）。
+    pub fn take_deferred_render_seq(&self) -> Option<Seq> {
+        let seq = self.inner.deferred_render_seq.swap(0, Ordering::SeqCst);
+        (seq != 0).then_some(seq)
     }
 
     /// 读取剪贴板（阻塞直到工作线程完成；不得在 UI 主线程或 `on_change` 回调内调用）。
@@ -349,6 +365,10 @@ impl ClipboardPlatform for WindowsClipboard {
     fn write(&self, write: ClipboardWrite) -> Result<WriteReceipt, PlatformError> {
         WindowsClipboard::write(self, write)
     }
+
+    fn take_deferred_render_seq(&self) -> Option<Seq> {
+        WindowsClipboard::take_deferred_render_seq(self)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -359,8 +379,12 @@ fn worker_main(
     request_rx: Receiver<Request>,
     ready_tx: Sender<Result<isize, PlatformError>>,
     on_change: Box<dyn Fn(Seq) + Send>,
+    render_signal: Arc<AtomicU64>,
 ) {
     ON_WORKER_THREAD.with(|flag| flag.set(true));
+    DEFERRED_RENDER_SIGNAL.with(|slot| {
+        *slot.borrow_mut() = Some(render_signal);
+    });
 
     // 初始化 COM（STA）：为了读取以 OLE `TYMED_ISTREAM` 放进注册格式 "PNG" 的图片流。
     // 普通 HGLOBAL 读取不依赖 COM；初始化失败不阻止平台工作（IStream 回退随后失败而已）。
@@ -521,8 +545,73 @@ unsafe extern "system" fn wnd_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     // 业务消息（WM_CLIPBOARDUPDATE / WM_APP_REQUEST）在 GetMessageW 循环里直接处理，不经过这里；
-    // 其余消息统一交默认窗口过程（关闭/销毁等生命周期消息也由它处理）。
-    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+    // 延迟渲染是同步回调，必须由窗口过程处理。其余消息交给默认窗口过程。
+    match msg {
+        WM_RENDERFORMAT => {
+            if wparam as u32 == CF_UNICODETEXT {
+                render_deferred_text();
+                0
+            } else {
+                unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+            }
+        }
+        WM_RENDERALLFORMATS => {
+            // Unlike WM_RENDERFORMAT, this message requires opening the clipboard and
+            // checking that another process has not taken ownership since it was queued.
+            if unsafe { OpenClipboard(hwnd) } != 0 {
+                if unsafe { GetClipboardOwner() } == hwnd {
+                    render_deferred_text();
+                }
+                unsafe {
+                    CloseClipboard();
+                }
+            }
+            0
+        }
+        WM_DESTROYCLIPBOARD => {
+            // Clipboard was emptied/replaced: the deferred payload is no longer ours to serve.
+            DEFERRED_TEXT.with(|slot| {
+                *slot.borrow_mut() = None;
+            });
+            0
+        }
+        _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
+    }
+}
+
+/// Materialize the deferred envelope in response to WM_RENDERFORMAT. We are the clipboard
+/// owner here, so SetClipboardData is called without OpenClipboard (as the API requires).
+/// The resulting sequence is published to the actor so it is treated as our own write.
+fn render_deferred_text() -> bool {
+    let Some(bytes) = DEFERRED_TEXT.with(|slot| slot.borrow_mut().take()) else {
+        return false;
+    };
+    let hglobal = match alloc_and_fill(CF_UNICODETEXT, &bytes) {
+        Ok(handle) => handle,
+        Err(_) => {
+            DEFERRED_TEXT.with(|slot| {
+                *slot.borrow_mut() = Some(bytes);
+            });
+            return false;
+        }
+    };
+    let previous = unsafe { SetClipboardData(CF_UNICODETEXT, hglobal) };
+    if previous.is_null() {
+        unsafe {
+            GlobalFree(hglobal);
+        }
+        DEFERRED_TEXT.with(|slot| {
+            *slot.borrow_mut() = Some(bytes);
+        });
+        return false;
+    }
+    let sequence = current_sequence();
+    DEFERRED_RENDER_SIGNAL.with(|slot| {
+        if let Some(signal) = slot.borrow().as_ref() {
+            signal.store(sequence, Ordering::SeqCst);
+        }
+    });
+    true
 }
 
 fn register_clipboard_format(name: &str) -> u32 {
@@ -748,6 +837,9 @@ impl ClipboardIo {
         // 先在剪贴板之外完成所有校验与构建（DIB / DROPFILES / UTF-16 / PNG）。这样格式不支持、
         // 图像非法、内存分配失败等都不会清空用户当前的剪贴板。
         let (entries, wrote_native) = self.plan_write(&write)?;
+        // A pure-text envelope is deferred so its first consumer notifies us via
+        // WM_RENDERFORMAT. The sender can then put the native formats back right away.
+        let defer_envelope_text = matches!(write, ClipboardWrite::Envelope { .. }) && !wrote_native;
 
         let session = open_clipboard(self.hwnd, WRITE_OPEN_ATTEMPTS)?;
         if unsafe { EmptyClipboard() } == 0 {
@@ -757,11 +849,41 @@ impl ClipboardIo {
                 win32_error_text(code)
             )));
         }
-        // 顺序：原生格式先入（若底层程序按“后放入者优先”选择，最后放入的 CF_UNICODETEXT 会被偏好；
-        // 认图片/文件的程序仍可在同一剪贴板里找到原生格式）。失败一次即中止并返回错误。
-        for (format, bytes) in &entries {
-            let hglobal = alloc_and_fill(*format, bytes)?;
-            let previous = unsafe { SetClipboardData(*format, hglobal) };
+        // EmptyClipboard normally sends WM_DESTROYCLIPBOARD, but clear explicitly so a
+        // deferred payload can never leak across writes even if that notification is absent.
+        DEFERRED_TEXT.with(|slot| {
+            *slot.borrow_mut() = None;
+        });
+        DEFERRED_RENDER_SIGNAL.with(|slot| {
+            if let Some(signal) = slot.borrow().as_ref() {
+                signal.store(0, Ordering::SeqCst);
+            }
+        });
+        // 非延迟路径保持原顺序：原生格式先入、信封文本最后；失败一次即中止并返回错误。
+        for (format, bytes) in entries {
+            if defer_envelope_text && format == CF_UNICODETEXT {
+                DEFERRED_TEXT.with(|slot| {
+                    *slot.borrow_mut() = Some(bytes);
+                });
+                // A NULL handle marks the format as delayed until its owner renders it.
+                // SetClipboardData returns NULL on success for delayed rendering, so the
+                // documented way to distinguish failure is a non-zero last error.
+                unsafe { SetLastError(0) };
+                let previous = unsafe { SetClipboardData(format, ptr::null_mut()) };
+                let error = unsafe { GetLastError() };
+                if previous.is_null() && error != 0 {
+                    DEFERRED_TEXT.with(|slot| {
+                        *slot.borrow_mut() = None;
+                    });
+                    return Err(PlatformError::new(format!(
+                        "SetClipboardData(延迟格式 {format}) 失败：{}",
+                        win32_error_text(error)
+                    )));
+                }
+                continue;
+            }
+            let hglobal = alloc_and_fill(format, &bytes)?;
+            let previous = unsafe { SetClipboardData(format, hglobal) };
             if previous.is_null() {
                 let code = unsafe { GetLastError() };
                 // 失败：所有权没有转移，释放我们分配的 HGLOBAL。成功后所有权归系统，绝不 GlobalFree。

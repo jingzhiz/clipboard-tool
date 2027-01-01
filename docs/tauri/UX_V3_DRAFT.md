@@ -110,8 +110,9 @@ Toast 里**彻底移除品牌、端名、内网/外网说明和 `toast-meta`**�
 
 ### 行为与参数
 
-- **发送端默认本机优先**：`clip-core/src/sender.rs` 的后台准备期间不改写剪贴板；准备好后一次写入 `ClipboardWrite::Envelope { text, native: Some(...) }`，Windows 同时提供 Unicode 信封文本与原生 FileDrop/Bitmap。多块发送的**每一块**都带原生格式，最后一块完成后只更新状态，不再定时还原、不拦截 V。准备结果回主线程前核对剪贴板序号，期间有新复制即丢弃旧结果。
-- **兼容开关**：`textOnlyClipboardWrite` / `restoreNativeAfterSend` 仍保留在设置 JSON 与 Rust 引擎中，供纯文本通道兼容与旧配置使用；生产界面不暴露。`AppSettings::default()` 两者均为 `false`，旧的 `true,true` 默认组合在加载时升级为 `false,false`，单独自定义值保留。
+- **发送端默认本机优先（Windows：延迟渲染交接）**：`clip-core/src/sender.rs` 的后台准备期间不改写剪贴板，准备结果提交前核对剪贴板序号，期间有新复制即丢弃旧结果。纯文本通道只认 `CF_UNICODETEXT`，而本机粘贴可能取 FileDrop/Bitmap；两种格式同时写入时本机文本粘贴仍会取到信封，无法靠格式优先级保证双赢。因此 Windows 准备完成后只登记一份**延迟渲染**的 Unicode 信封（`SetClipboardData(CF_UNICODETEXT, NULL)`，字节暂存于进程内）；首个 `GetClipboardData` 触发 `WM_RENDERFORMAT` 才实物化，worker 把本次写入序列号交给 actor，发送引擎 100 ms 宽限后写回原始 FileDrop/Bitmap。真机实测材料化到原生写回约 130–154 ms；通道一直未读取时保留 1500 ms 保底还原本机原生。多块发送的每一块走同一延迟渲染路径，最后一块完成或用户停止后都还原本机原生。
+- **本机粘贴的边界**：后台准备期间本机始终是原内容；准备完成后的短暂交接窗口内，若本机粘贴抢先成为该延迟格式的第一个读取者，它会拿到当前信封文本，随后系统也已触发原生还原窗口。这是同一个 `CF_UNICODETEXT` 不能同时向不同读取者返回两种内容的语义限制，不通过钩子或按键注入规避。通道是否自动读取取决于实际通道；Windows 本地只验证了延迟注册、首次读取、还原与内容哈希，实际跨机通道仍须真机验收。
+- **平台差异与隐藏开关**：`textOnlyClipboardWrite` / `restoreNativeAfterSend` 仍保留在设置 JSON 与 Rust 引擎中，但生产界面不暴露，持久化值不再覆盖平台策略。Windows 两者默认为 `true,true`（延迟渲染纯文本交接）；macOS 暂无延迟 promise 实现，保持 `false,false` 的原生优先并存分支（Beta，跨机通道待验证），`take_deferred_render_seq()` 使用 trait 默认 `None`。
 - **默认参数**：自动打包上限 50 MB（1–1024）、分块阈值 25 MB（1–100）、每块 5 MiB（5,242,880 字符）、块间隔 300 ms。前后端默认、clamp 与数值框 max 一致；旧 JSON 缺阈值且每块仍为历史默认时升级为新默认。
 - **反馈**：`toast.ts` / `actor.rs` 用同一 token 原地更新 loading → prepared；loading 最短展示 500 ms；八条 V3 文案去品牌与端名；进度事件驱动接收浮窗与发送进度；停止、外部复制打断、超限均可恢复，没有回执不声称已送达。
 - **接收端最近接收**：`receiver.rs::recent_entries` 返回已写回 / 仅保存 / 缺块三类状态；活跃传输只在停滞告警后进入缺块行，新块到达即恢复；设置页固定三行高、卡内滚动，支持再次粘贴、打开位置，相对时间每 15 秒刷新。
@@ -120,13 +121,13 @@ Toast 里**彻底移除品牌、端名、内网/外网说明和 `toast-meta`**�
 
 ### 自动化验证（本轮最终）
 
-- 前端 `npm test`：16 项通过；`npm run build`：通过。
-- Rust：`cargo fmt --all -- --check` 通过；`cargo test --workspace --offline` 通过，clip-core 91、golden 4、clip-desktop 7、clip-platform-macos 24、clip-platform-windows 34，共 **160** 项。
-- 新增覆盖：本机优先一次写入与 500 ms 最短 loading、外部复制丢弃旧准备、多块每块带原生格式、最近接收在告警前隐藏且告警后刷新、新旧设置默认迁移、托盘模式图标为不同 32px RGBA。视觉走查截图与可交互原型仅作评审证据，不替代真机剪贴板 / 通道验证。
+- 前端 `npm test`：17 项通过（新增方向顺序与下拉模板断言）；`npm run build`：通过。
+- Rust：`cargo fmt --all -- --check` 通过；`cargo test --workspace --offline` 通过，clip-core 94、golden 4、clip-desktop 7、clip-platform-macos 24、clip-platform-windows 34，共 **163** 项。
+- 新增覆盖：延迟渲染材料化后 100 ms 宽限还原原生文件、多块每块只写延迟信封且最后一块读取后还原、停止分块后还原、平台托管剪贴板开关、500 ms 最短 loading、外部复制丢弃旧准备、接收最近列表与停滞刷新、托盘模式图标。Windows 真剪贴板实测（最终安装构建 `01A58CB0…F4431`）：复制安装目录的 `clipboardbridge.exe`，延迟格式首次读取返回 5,552,494 字符、以 `@@XCB1|` 开头的信封；读取后约 0.17 秒仅剩 `FileDrop`、文本长度为 0、文件列表仍是原始 exe。另有系统消费者自动读取并触发同一还原路径（约 0.20 秒）。macOS 真机、跨机通道、分块真剪贴板仍须真机验收；视觉走查与原型不替代这些验证。
 
 ## 6. 已确认口径（原待确认项）
 
-1. 发送端默认「本机优先」：后台异步准备，完成后同时放好原文件与信封文本；纯文本兼容折叠保留在引擎与设置 JSON。
+1. 发送端默认「本机优先」：后台异步准备不改剪贴板；Windows 完成后以延迟渲染纯文本信封交给通道，首次读取后约 100 ms 宽限写回原生，未读取时 1500 ms 保底；不通过钩子拦截 V。macOS 暂留原生＋文本并存分支。
 2. 准备中 → 准备好共用同一 Toast；loading 最短 500 ms；无回执不说「已送达」；超限仍可本机粘贴。
 3. 分块进度面板显示「x/y 块」与 **停止发送**；被新复制打断后保留「分块已停止」提示，由用户重新复制发起。
 4. 接收端「最近接收」保留再次粘贴、打开位置、缺块提示三类操作入口；列表为本次进程内最近 10 条完整接收 + 停滞缺块会话，退出即清空，接收目录按保留期清理。

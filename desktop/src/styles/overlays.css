@@ -411,6 +411,9 @@ html[data-win="progress"] body, html[data-win="toast"] body {
 }
 #app { width: 100%; height: 100%; }
 
+/* The native toast window includes a 12px transparent pad on every side (windows.rs). */
+html[data-win="toast"] .overlay-root { padding: 12px; }
+
 .overlay-root {
   position: fixed;
   inset: 0;
@@ -474,7 +477,11 @@ body.mock-preview .overlay-root {
   width: 360px;
   height: 180px;
 }
-body.mock-preview.win-toast .overlay-root { width: 412px; height: 116px; }
+body.mock-preview.win-toast .overlay-root {
+  width: 436px;
+  height: auto;
+  padding: 12px;
+}
 
 @media (prefers-reduced-motion: reduce) {
   .overlay-root .progress-popup,
@@ -495,6 +502,12 @@ body.mock-preview.win-toast .overlay-root { width: 412px; height: 116px; }
   border: 1px solid rgba(19, 36, 59, 0.11);
   border-radius: 15px;
   background: #ffffff;
+}
+/* Keep the soft shadow inside the native window's transparent pad. */
+html[data-win="toast"] #app .overlay-root .toast {
+  box-shadow:
+    0 2px 5px rgba(6, 18, 38, 0.14),
+    0 7px 14px -7px rgba(4, 14, 32, 0.34);
 }
 .toast .toast-icon {
   width: 36px;

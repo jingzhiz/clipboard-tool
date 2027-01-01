@@ -348,6 +348,7 @@ impl Actor {
     }
 
     fn periodic(&mut self) {
+        self.collect_deferred_render();
         let now = Instant::now();
 
         if let Some(due) = self.pending_read_at {
@@ -449,7 +450,20 @@ impl Actor {
 
     // ------------------------------------------------------------------ clipboard flow
 
+    /// A deferred envelope was read by a clipboard consumer; adopt the materialization as
+    /// our own write so the sender can restore the native formats after the short grace.
+    fn collect_deferred_render(&mut self) {
+        if let Some(seq) = self.platform.take_deferred_render_seq() {
+            logging::debug(
+                "actor",
+                &format!("deferred envelope read; materialized seq={seq}"),
+            );
+            self.sender.on_deferred_render(seq);
+        }
+    }
+
     fn on_platform_change(&mut self, fallback_seq: clip_core::Seq) {
+        self.collect_deferred_render();
         let seq = self.platform.change_count().unwrap_or(fallback_seq);
         if self.is_own_sequence(seq) {
             logging::debug(
@@ -487,6 +501,8 @@ impl Actor {
                 return;
             }
         };
+        // Reading may itself have materialized our deferred envelope (same thread callback).
+        self.collect_deferred_render();
         let seq = snapshot.sequence;
         if self.is_own_sequence(seq) {
             logging::debug(

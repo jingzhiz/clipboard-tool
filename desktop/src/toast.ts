@@ -223,7 +223,9 @@ export async function mountToast(app: HTMLElement): Promise<void> {
       // bottom edge pinned; allows the split-send panel and the one-action warning rows.
       requestAnimationFrame(() => {
         if (toast!.hidden) return;
-        const height = Math.ceil(toast!.scrollHeight);
+        // offsetHeight includes the 1px top and bottom borders (scrollHeight does not),
+        // and is unaffected by the entrance transform. Rust adds the transparent shadow pad.
+        const height = toast!.offsetHeight;
         if (height > 0) void backend.resizeToast(height).catch(() => undefined);
       });
     }

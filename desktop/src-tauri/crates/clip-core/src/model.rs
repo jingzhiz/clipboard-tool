@@ -169,6 +169,13 @@ pub trait ClipboardPlatform: Send + Sync + 'static {
     fn change_count(&self) -> Result<Seq, PlatformError>;
     fn read(&self, flags: ReadFlags) -> Result<Option<ClipboardSnapshot>, PlatformError>;
     fn write(&self, write: ClipboardWrite) -> Result<WriteReceipt, PlatformError>;
+
+    /// Take the sequence number produced when a deferred envelope representation was
+    /// materialized by its first reader. Windows uses delayed rendering so the sender can
+    /// restore the native clipboard right after the cross-network channel has read it.
+    fn take_deferred_render_seq(&self) -> Option<Seq> {
+        None
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

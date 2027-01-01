@@ -20,6 +20,11 @@ pub const MAX_CHUNK_PAYLOAD_CHARS: i32 = 20 * 1024 * 1024;
 pub const RETENTION_CHOICES: [i32; 3] = [3, 7, 30];
 pub const MIN_CHUNK_PAYLOAD_CHARS: i32 = 10_000;
 
+/// Windows can keep a text-only envelope as a delayed-render clipboard format and
+/// restore the native file/image as soon as a reader materializes it. Other platforms
+/// still use the native-first coexistence branch until they have an equivalent promise.
+const TEXT_ONLY_CLIPBOARD_DEFAULT: bool = cfg!(target_os = "windows");
+
 /// 合法的保留天数（C# `AppSettings.NormalizeRetentionDays`）。
 pub fn normalize_retention_days(value: i32) -> i32 {
     if RETENTION_CHOICES.contains(&value) {
@@ -68,10 +73,11 @@ impl Default for AppSettings {
             chunk_threshold_megabytes: 25,
             chunk_payload_chars: 5 * 1024 * 1024,
             chunk_interval_ms: 300,
-            // UX V3: local paste is native-first. The envelope text and the original native
-            // format coexist in the clipboard, so there is no 1.5 second text-only window.
-            text_only_clipboard_write: false,
-            restore_native_after_send: false,
+            // Windows: the cross-network channel consumes plain text, so keep a deferred
+            // text-only envelope and restore native formats when it is first materialized.
+            // macOS: native-first coexistence remains the working beta path for now.
+            text_only_clipboard_write: TEXT_ONLY_CLIPBOARD_DEFAULT,
+            restore_native_after_send: TEXT_ONLY_CLIPBOARD_DEFAULT,
             auto_restore_on_receive: true,
             receive_retention_days: 3,
             auto_start: false,
@@ -234,20 +240,13 @@ pub fn parse_settings_bytes(bytes: &[u8]) -> Result<AppSettings, SettingsParseEr
     if let Some(v) = get_int(&obj, "chunkIntervalMs") {
         s.chunk_interval_ms = i32_sat(v);
     }
-    let text_only_raw = get_bool(&obj, "textOnlyClipboardWrite");
-    let restore_native_raw = get_bool(&obj, "restoreNativeAfterSend");
-    if let Some(v) = text_only_raw {
-        s.text_only_clipboard_write = v;
-    }
-    if let Some(v) = restore_native_raw {
-        s.restore_native_after_send = v;
-    }
-    // The old hidden pair (text-only + timed native restore) was the previous default, not
-    // a user choice. Upgrade that pair once; custom values keep their behaviour.
-    if text_only_raw == Some(true) && restore_native_raw == Some(true) {
-        s.text_only_clipboard_write = false;
-        s.restore_native_after_send = false;
-    }
+    // These two internal flags were briefly persisted by experimental UX V3 builds.
+    // Windows cannot serve arbitrary local paste targets and a text-only cross-network
+    // channel reliably from one coexistence write, so its deferred text-only path is
+    // authoritative. Keep macOS's native-first beta path independent of persisted values;
+    // neither flag is shown in the settings UI.
+    s.text_only_clipboard_write = TEXT_ONLY_CLIPBOARD_DEFAULT;
+    s.restore_native_after_send = TEXT_ONLY_CLIPBOARD_DEFAULT;
     if let Some(v) = get_bool(&obj, "autoRestoreOnReceive") {
         s.auto_restore_on_receive = v;
     }
@@ -557,8 +556,8 @@ mod tests {
         assert_eq!(d.chunk_threshold_megabytes, 25);
         assert_eq!(d.chunk_payload_chars, 5 * 1024 * 1024);
         assert_eq!(d.chunk_interval_ms, 300);
-        assert!(!d.text_only_clipboard_write);
-        assert!(!d.restore_native_after_send);
+        assert_eq!(d.text_only_clipboard_write, TEXT_ONLY_CLIPBOARD_DEFAULT);
+        assert_eq!(d.restore_native_after_send, TEXT_ONLY_CLIPBOARD_DEFAULT);
         assert!(d.auto_restore_on_receive);
         assert_eq!(d.receive_retention_days, 3);
         assert!(!d.auto_start);
@@ -934,34 +933,45 @@ mod tests {
     }
 
     #[test]
-    fn ux_v3_defaults_are_local_first_and_legacy_hidden_pair_upgrades() {
+    fn ux_v3_clipboard_flags_are_platform_managed_and_persisted_values_are_ignored() {
         let defaults = AppSettings::default();
-        assert!(!defaults.text_only_clipboard_write);
-        assert!(!defaults.restore_native_after_send);
+        assert_eq!(
+            defaults.text_only_clipboard_write,
+            TEXT_ONLY_CLIPBOARD_DEFAULT
+        );
+        assert_eq!(
+            defaults.restore_native_after_send,
+            TEXT_ONLY_CLIPBOARD_DEFAULT
+        );
         assert_eq!(defaults.max_auto_pack_megabytes, 50);
         assert_eq!(defaults.chunk_threshold_megabytes, 25);
         assert_eq!(defaults.chunk_payload_chars, 5 * 1024 * 1024);
 
-        let upgraded = parse_settings_bytes(
+        let legacy = parse_settings_bytes(
             br#"{"textOnlyClipboardWrite":true,"restoreNativeAfterSend":true}"#,
         )
         .unwrap();
-        assert!(!upgraded.text_only_clipboard_write);
-        assert!(!upgraded.restore_native_after_send);
+        assert_eq!(
+            legacy.text_only_clipboard_write,
+            TEXT_ONLY_CLIPBOARD_DEFAULT
+        );
+        assert_eq!(
+            legacy.restore_native_after_send,
+            TEXT_ONLY_CLIPBOARD_DEFAULT
+        );
 
-        let custom_text_only = parse_settings_bytes(
-            br#"{"textOnlyClipboardWrite":true,"restoreNativeAfterSend":false}"#,
+        let persisted_experimental = parse_settings_bytes(
+            br#"{"textOnlyClipboardWrite":false,"restoreNativeAfterSend":false}"#,
         )
         .unwrap();
-        assert!(custom_text_only.text_only_clipboard_write);
-        assert!(!custom_text_only.restore_native_after_send);
-
-        let custom_restore = parse_settings_bytes(
-            br#"{"textOnlyClipboardWrite":false,"restoreNativeAfterSend":true}"#,
-        )
-        .unwrap();
-        assert!(!custom_restore.text_only_clipboard_write);
-        assert!(custom_restore.restore_native_after_send);
+        assert_eq!(
+            persisted_experimental.text_only_clipboard_write,
+            TEXT_ONLY_CLIPBOARD_DEFAULT
+        );
+        assert_eq!(
+            persisted_experimental.restore_native_after_send,
+            TEXT_ONLY_CLIPBOARD_DEFAULT
+        );
 
         let ceiling = parse_settings_bytes(br#"{"maxAutoPackMegabytes":4096}"#)
             .unwrap()

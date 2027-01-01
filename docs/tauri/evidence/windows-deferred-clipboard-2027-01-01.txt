@@ -1,0 +1,49 @@
+Windows delayed-render clipboard handoff · real desktop check
+Date: 2027-01-01, Asia/Shanghai
+Host: Windows 11 interactive desktop, build installed at C:\Program Files\ClipboardBridge\clipboardbridge.exe
+Installed SHA-256: 01A58CB010E0BEEF807F0142A2A61327974546F070A61B824EAD178DB82F4431
+Installed size: 13104128 bytes
+Installed file hash matched the locally built release binary. Old V2 path present: False.
+Source validation: frontend 17 tests passed + vite build; workspace Rust 163 passed;
+cargo fmt --all -- --check passed.
+
+Test stimulus: clipboard FileDrop containing the installed clipboardbridge.exe (12.5 MiB).
+Reader: Windows Forms Clipboard.GetText / GetDataObject / GetFileDropList in a separate
+PowerShell STA process. The first real test polls GetText until the deferred format is
+materialized; a later pass takes a desktop screenshot without reading text and the bridge
+log shows an automatic clipboard consumer materializing and restoring the same way.
+
+Polling pass (final build):
+trigger at 45ms
+envelope observed at 6464ms: chars=5552494, prefix=@@XCB1|ID=d445642f665bddc8|P=1|N=1|T=F|NM=Y
+at 6849ms: formats=FileDrop; files=C:\Program Files\ClipboardBridge\clipboardbridge.exe; textChars=0
+
+Relevant bridge.log excerpt (final build, PID 23692):
+2027-01-01 20:36:02.237 [INFO] toast: toast shown token=2 variant=prepared duration_ms=5000 update=true
+2027-01-01 20:36:02.268 [DEBUG] actor: deferred envelope read; materialized seq=4808
+2027-01-01 20:36:02.289 [DEBUG] actor: clipboard change seq=4808 is own write; ignored
+2027-01-01 20:36:02.441 [DEBUG] actor: clipboard change seq=4810 is own write; ignored
+
+Non-polling pass (final build; no text read by the screenshot process):
+2027-01-01 20:36:13.621 [INFO] toast: toast shown token=3 variant=loading duration_ms=0 update=false
+2027-01-01 20:36:14.892 [INFO] toast: toast shown token=3 variant=prepared duration_ms=5000 update=true
+2027-01-01 20:36:14.911 [DEBUG] actor: deferred envelope read; materialized seq=4823
+2027-01-01 20:36:15.089 [DEBUG] actor: clipboard change seq=4825 is own write; ignored
+
+Interpretation:
+- Preparation stayed in the background; only after it finished was a deferred CF_UNICODETEXT
+  envelope published.
+- First GetText materialized 5,552,494 characters beginning with the protocol prefix.
+- About 0.17 s after materialization, clipboard formats were only FileDrop and GetText length
+  was zero; the original executable was again available for native Ctrl+V.
+- A system clipboard consumer triggered the same path even when this test only took a
+  screenshot: materialized 14.911 -> native restore change 15.089 (~0.18 s).
+
+Limitations / not proven by this check:
+- The actual cross-machine text channel (for example HDPClient upload to the remote desktop)
+  was not instrumented here; only the local clipboard representation and sequence handoff were.
+- macOS remains on the native+text coexistence beta branch (no deferred promise yet).
+- Multi-chunk and stop restoration are covered by clip-core fake-clock tests, not by this
+  single real-clipboard run.
+- During the short handoff window, if a local paste is the first reader, it receives the
+  envelope text; the system then starts the native restore. Hooks or key simulation are not used.

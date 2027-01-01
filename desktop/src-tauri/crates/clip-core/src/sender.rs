@@ -23,6 +23,9 @@ use crate::settings::{AppSettings, MODE_SENDER};
 
 /// 发送完成后还原原生内容的延迟（仅旧版纯文本兼容模式）。
 pub const NATIVE_RESTORE_DELAY_MS: u64 = 1500;
+/// After a reader materializes the deferred envelope, keep it available briefly so the
+/// channel can finish copying, then put the original native formats back immediately.
+pub const DEFERRED_RESTORE_GRACE_MS: u64 = 100;
 /// 分块写入连续失败次数上限。
 pub const MAX_CONSECUTIVE_WRITE_FAILURES: u32 = 3;
 /// 加载态最短展示时间；完成结果在同一 Toast 原地更新。
@@ -80,6 +83,8 @@ pub struct SenderEngine {
     consecutive_failures: u32,
     restore_job: Option<SendJob>,
     restore_deadline: Option<Instant>,
+    /// Whether the most recent deferred text write was already materialized by a reader.
+    last_write_materialized: bool,
     sending: bool,
     chunk_due: Option<Instant>,
     last_own_sequence: Option<u64>,
@@ -107,6 +112,7 @@ impl SenderEngine {
             consecutive_failures: 0,
             restore_job: None,
             restore_deadline: None,
+            last_write_materialized: false,
             sending: false,
             chunk_due: None,
             last_own_sequence: None,
@@ -133,6 +139,23 @@ impl SenderEngine {
 
     pub fn last_own_sequence(&self) -> Option<u64> {
         self.last_own_sequence
+    }
+
+    /// The deferred `CF_UNICODETEXT` envelope was read and materialized by a consumer.
+    /// That write is ours: adopt its sequence and shorten the native-restore wait.
+    pub fn on_deferred_render(&mut self, sequence: u64) {
+        self.last_own_sequence = Some(sequence);
+        self.last_write_materialized = true;
+        if self.restore_job.is_none() {
+            return;
+        }
+        let grace_deadline = self.clock.now() + Duration::from_millis(DEFERRED_RESTORE_GRACE_MS);
+        if self
+            .restore_deadline
+            .is_none_or(|deadline| grace_deadline < deadline)
+        {
+            self.restore_deadline = Some(grace_deadline);
+        }
     }
 
     pub fn is_sending(&self) -> bool {
@@ -655,6 +678,7 @@ impl SenderEngine {
         }) {
             Ok(receipt) => {
                 self.last_own_sequence = Some(receipt.sequence);
+                self.last_write_materialized = false;
                 Ok(())
             }
             Err(e) => Err(e.message),
@@ -731,8 +755,16 @@ impl SenderEngine {
             return;
         }
         self.restore_job = Some(job.clone());
-        self.restore_deadline =
-            Some(self.clock.now() + Duration::from_millis(NATIVE_RESTORE_DELAY_MS));
+        // Single-chunk jobs schedule this immediately after their deferred write. Chunked
+        // jobs only get here after the last chunk, which a clipboard channel may already
+        // have materialized while the sender was still marked busy. In that case restore
+        // after the short grace rather than leaving envelope text around for the full fallback.
+        let delay_ms = if self.last_write_materialized {
+            DEFERRED_RESTORE_GRACE_MS
+        } else {
+            NATIVE_RESTORE_DELAY_MS
+        };
+        self.restore_deadline = Some(self.clock.now() + Duration::from_millis(delay_ms));
     }
 
     fn tick_restore(&mut self, now: Instant) {
@@ -764,6 +796,7 @@ impl SenderEngine {
             NativeClipboard::Files { .. } | NativeClipboard::Image { .. } => {
                 if let Ok(receipt) = self.platform.write(ClipboardWrite::Native(native)) {
                     self.last_own_sequence = Some(receipt.sequence);
+                    self.last_write_materialized = false;
                 }
             }
             NativeClipboard::Text(_) => {}
@@ -875,7 +908,9 @@ impl SenderEngine {
                     true,
                 ));
                 // Keep the interrupted job available from the tray's resend action.
-                self.retain_as_last(job);
+                // Stopping is an explicit local action: put the original formats back too.
+                self.retain_as_last(job.clone());
+                self.schedule_native_restore(&job);
                 stopped = true;
             }
         }
@@ -1054,6 +1089,9 @@ mod tests {
     fn sender_settings() -> AppSettings {
         let mut settings = AppSettings::default();
         settings.mode = MODE_SENDER.to_string();
+        // These older tests exercise the experimental local-first coexistence branch.
+        settings.text_only_clipboard_write = false;
+        settings.restore_native_after_send = false;
         settings
     }
 
@@ -1258,6 +1296,183 @@ mod tests {
             !engine.notify_external_change(),
             "已取消的准备不应重复触发 Toast 清理"
         );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn deferred_envelope_read_restores_native_after_short_grace() {
+        let dir = temp_dir("deferred-restore");
+        let file = dir.join("sample.txt");
+        std::fs::write(&file, b"deferred clipboard".repeat(64)).unwrap();
+        let mut settings = sender_settings();
+        settings.text_only_clipboard_write = true;
+        settings.restore_native_after_send = true;
+        let (mut engine, platform, clock, _toasts) = fixture(settings);
+        let base = clock.now();
+
+        engine.on_clipboard_snapshot(file_snapshot(&file, 1));
+        wait_for_worker(&mut engine, base);
+        let mut now = base + Duration::from_millis(PREP_MIN_LOADING_MS);
+        clock.set(now);
+        engine.tick(now);
+
+        let writes = platform.writes();
+        assert_eq!(writes.len(), 1);
+        match &writes[0] {
+            ClipboardWrite::Envelope { text, native: None } => {
+                assert!(text.starts_with("@@XCB1"), "应只写纯文本信封");
+            }
+            other => panic!("默认路径应只写信封文本：{other:?}"),
+        }
+        assert!(engine.is_restore_pending());
+        let envelope_seq = engine.last_own_sequence().unwrap();
+
+        // Simulate GetClipboardData materializing the delayed CF_UNICODETEXT: Windows writes
+        // the actual data and advances the sequence number.
+        let rendered_seq = {
+            let mut sequence = platform.sequence.lock().unwrap();
+            *sequence += 1;
+            *sequence
+        };
+        assert_ne!(rendered_seq, envelope_seq);
+        engine.on_deferred_render(rendered_seq);
+        assert_eq!(engine.last_own_sequence(), Some(rendered_seq));
+
+        now += Duration::from_millis(DEFERRED_RESTORE_GRACE_MS - 1);
+        clock.set(now);
+        engine.tick(now);
+        assert_eq!(platform.writes().len(), 1, "短暂宽限期内通道仍可读取信封");
+
+        now += Duration::from_millis(1);
+        clock.set(now);
+        engine.tick(now);
+        let writes = platform.writes();
+        assert_eq!(writes.len(), 2);
+        assert!(
+            matches!(
+                &writes[1],
+                ClipboardWrite::Native(NativeClipboard::Files { paths })
+                    if paths == &vec![file.clone()]
+            ),
+            "读取后应立刻还原本机原文件"
+        );
+        assert!(!engine.is_restore_pending());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn incompressible_file(dir: &Path, name: &str) -> PathBuf {
+        let file = dir.join(name);
+        let mut random = 0x9e37_79b9u32;
+        let mut bytes = Vec::with_capacity(1_500_000);
+        for _ in 0..1_500_000 {
+            random ^= random << 13;
+            random ^= random >> 17;
+            random ^= random << 5;
+            bytes.push((random & 0xff) as u8);
+        }
+        std::fs::write(&file, bytes).unwrap();
+        file
+    }
+
+    fn next_materialized_sequence(platform: &TestPlatform) -> u64 {
+        let mut sequence = platform.sequence.lock().unwrap();
+        *sequence += 1;
+        *sequence
+    }
+
+    fn deferred_chunk_settings() -> AppSettings {
+        let mut settings = sender_settings();
+        settings.text_only_clipboard_write = true;
+        settings.restore_native_after_send = true;
+        settings.chunking_enabled = true;
+        settings.chunk_threshold_megabytes = 1;
+        settings.chunk_payload_chars = 1_000_000;
+        settings.chunk_interval_ms = 300;
+        settings
+    }
+
+    #[test]
+    fn chunked_deferred_envelopes_restore_native_after_final_read() {
+        let dir = temp_dir("deferred-chunks");
+        let file = incompressible_file(&dir, "large.bin");
+        let (mut engine, platform, clock, _toasts) = fixture(deferred_chunk_settings());
+        let base = clock.now();
+        engine.on_clipboard_snapshot(file_snapshot(&file, 1));
+        wait_for_worker(&mut engine, base);
+        let mut now = base + Duration::from_millis(PREP_MIN_LOADING_MS);
+        clock.set(now);
+        engine.tick(now);
+
+        let total = engine.current_progress().unwrap().total as usize;
+        assert!(total >= 2, "测试文件应至少分成两块");
+        engine.on_deferred_render(next_materialized_sequence(&platform));
+        for _ in 0..(total * 3 + 10) {
+            if !engine.is_sending() {
+                break;
+            }
+            now += Duration::from_millis(300);
+            clock.set(now);
+            engine.tick(now);
+        }
+        assert!(!engine.is_sending());
+        let writes = platform.writes();
+        assert_eq!(writes.len(), total, "每一块都只写一次延迟信封");
+        assert!(
+            writes
+                .iter()
+                .all(|write| matches!(write, ClipboardWrite::Envelope { native: None, .. })),
+            "纯文本模式下每一块都不得同时夹带原生格式"
+        );
+        assert!(engine.is_restore_pending());
+
+        // The clipboard channel can read the last chunk immediately after it is published.
+        engine.on_deferred_render(next_materialized_sequence(&platform));
+        now += Duration::from_millis(DEFERRED_RESTORE_GRACE_MS - 1);
+        clock.set(now);
+        engine.tick(now);
+        assert_eq!(
+            platform.writes().len(),
+            total,
+            "100 ms 宽限期内不应覆盖信封"
+        );
+        now += Duration::from_millis(1);
+        clock.set(now);
+        engine.tick(now);
+        let writes = platform.writes();
+        assert_eq!(writes.len(), total + 1);
+        assert!(matches!(
+            writes.last().unwrap(),
+            ClipboardWrite::Native(NativeClipboard::Files { paths })
+                if paths == &vec![file.clone()]
+        ));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn stopping_deferred_chunks_restores_native_file() {
+        let dir = temp_dir("deferred-stop");
+        let file = incompressible_file(&dir, "large.bin");
+        let (mut engine, platform, clock, _toasts) = fixture(deferred_chunk_settings());
+        let base = clock.now();
+        engine.on_clipboard_snapshot(file_snapshot(&file, 1));
+        wait_for_worker(&mut engine, base);
+        let mut now = base + Duration::from_millis(PREP_MIN_LOADING_MS);
+        clock.set(now);
+        engine.tick(now);
+        assert!(engine.is_sending());
+
+        engine.on_deferred_render(next_materialized_sequence(&platform));
+        assert!(engine.stop_sending());
+        assert!(engine.is_restore_pending());
+        now += Duration::from_millis(DEFERRED_RESTORE_GRACE_MS);
+        clock.set(now);
+        engine.tick(now);
+        assert!(matches!(
+            platform.writes().last().unwrap(),
+            ClipboardWrite::Native(NativeClipboard::Files { paths })
+                if paths == &vec![file.clone()]
+        ));
+        assert!(!engine.is_restore_pending());
         let _ = std::fs::remove_dir_all(dir);
     }
 }
