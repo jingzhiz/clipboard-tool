@@ -9,16 +9,18 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
+use serde::Serialize;
+
 use crate::archive::{contains_executable_entries, extract_zip, ExtractLimits};
 use crate::envelope::{
     envelope_char_len, looks_like_envelope, try_parse, TransferKind, TransferPackage,
 };
-use crate::format::{envelope_size, format_bytes};
+use crate::format::envelope_size;
 use crate::image::{decode_image, sanitize_image_file_name, sniff_image_extension};
 use crate::model::{
     ClipboardContent, ClipboardPlatform, ClipboardSnapshot, ClipboardWrite, Clock,
     CompletedSummary, EngineEvent, EventSink, NativeClipboard, ReceiveProgress, SettingsHandle,
-    ToastLevel,
+    ToastAction, ToastLevel, ToastSpec,
 };
 use crate::settings::{normalize_retention_days, AppSettings, MODE_RECEIVER};
 
@@ -48,6 +50,25 @@ pub struct CompletedTransfer {
     pub completed_at: Instant,
     pub contains_executable: bool,
     pub text_content: Option<String>,
+    /// Whether the latest write into the clipboard succeeded (drives "已写回").
+    pub restored: bool,
+}
+
+/// Serializable row for the receiver's UX V3 “最近接收” card.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentEntry {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    /// `restored` | `saved` | `blocked` | `missing`
+    pub status: String,
+    pub size_bytes: u64,
+    pub age_seconds: u64,
+    pub received: u32,
+    pub total: u32,
+    pub missing_count: u32,
+    pub stalled: bool,
 }
 
 #[derive(Default)]
@@ -223,6 +244,66 @@ impl ReceiverEngine {
         &self.recent
     }
 
+    /// Newest completed rows first, followed by incomplete sessions. Pure read model used by
+    /// settings state and tray actions; ages are derived from the injected clock.
+    pub fn recent_entries(&self) -> Vec<RecentEntry> {
+        let settings = self.settings.snapshot();
+        let now = self.clock.now();
+        let mut rows: Vec<RecentEntry> = self
+            .recent
+            .iter()
+            .rev()
+            .map(|t| {
+                let blocked = t.contains_executable && !settings.allow_executable_paste;
+                let status = if t.restored {
+                    "restored"
+                } else if blocked {
+                    "blocked"
+                } else {
+                    "saved"
+                };
+                RecentEntry {
+                    id: t.id.clone(),
+                    name: t.name.clone(),
+                    kind: t.kind.as_str().to_string(),
+                    status: status.to_string(),
+                    size_bytes: t.size_bytes,
+                    age_seconds: now.saturating_duration_since(t.completed_at).as_secs(),
+                    received: 0,
+                    total: 0,
+                    missing_count: 0,
+                    stalled: false,
+                }
+            })
+            .collect();
+        let mut sessions = self.assembler.in_progress_sessions();
+        sessions.sort_by_key(|s| std::cmp::Reverse(s.last_update));
+        for s in sessions {
+            // An active transfer belongs to the progress surface; only surface an
+            // incomplete session in "最近接收" once the stall warning has fired.
+            if !self.stall_warned.contains(&s.id) {
+                continue;
+            }
+            rows.push(RecentEntry {
+                id: s.id.clone(),
+                name: if s.name.trim().is_empty() {
+                    "未命名文件".to_string()
+                } else {
+                    s.name.clone()
+                },
+                kind: "files".into(),
+                status: "missing".into(),
+                size_bytes: 0,
+                age_seconds: now.saturating_duration_since(s.last_update).as_secs(),
+                received: s.received_parts,
+                total: s.total_parts,
+                missing_count: s.missing_parts.len() as u32,
+                stalled: true,
+            });
+        }
+        rows
+    }
+
     pub fn has_in_progress(&self) -> bool {
         self.assembler.session_count() > 0
     }
@@ -241,23 +322,59 @@ impl ReceiverEngine {
         self.last_progress_published.as_ref()
     }
 
-    fn toast(&mut self, level: ToastLevel, text: String, duration_ms: u32) {
-        (self.events)(EngineEvent::Toast {
+    fn toast_spec(&mut self, spec: ToastSpec) {
+        (self.events)(EngineEvent::Toast(spec));
+    }
+
+    fn toast(&mut self, level: ToastLevel, title: &str, body: String, duration_ms: u32) {
+        let variant = match level {
+            ToastLevel::Error => "warning",
+            ToastLevel::Warn => "warning",
+            _ => "info",
+        };
+        self.toast_spec(ToastSpec {
+            kind: "receiver".into(),
             level,
-            text,
+            variant: variant.into(),
+            title: title.to_string(),
+            body,
+            note: String::new(),
+            index: None,
+            total: None,
+            action: None,
             duration_ms,
+            update: false,
         });
     }
 
-    fn state_key(&self) -> (usize, Option<String>, usize) {
-        (
+    fn state_key(&self) -> String {
+        let restored = self.recent.iter().filter(|t| t.restored).count();
+        let sessions = self
+            .assembler
+            .in_progress_sessions()
+            .iter()
+            .map(|s| {
+                format!(
+                    "{}:{}:{}:{}",
+                    s.id,
+                    s.received_parts,
+                    s.total_parts,
+                    self.stall_warned.contains(&s.id)
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        format!(
+            "{}|{}|{}|{}|{}",
             self.recent.len(),
-            self.recent.back().map(|t| t.id.clone()),
+            self.recent.back().map(|t| t.id.as_str()).unwrap_or(""),
+            restored,
             self.assembler.session_count(),
+            sessions
         )
     }
 
-    fn emit_state_if_changed(&mut self, before: (usize, Option<String>, usize)) {
+    fn emit_state_if_changed(&mut self, before: String) {
         if self.state_key() != before {
             (self.events)(EngineEvent::StateChanged);
         }
@@ -297,11 +414,8 @@ impl ReceiverEngine {
     }
 
     fn envelope_error_toast(&mut self, reason: &str, text: &str) {
-        let msg = format!(
-            "信封损坏或通道截断：{reason}{}",
-            Self::received_size_suffix(text)
-        );
-        self.toast(ToastLevel::Warn, msg, 5000);
+        let msg = format!("{reason}{}", Self::received_size_suffix(text));
+        self.toast(ToastLevel::Warn, "信封损坏或通道截断", msg, 5000);
     }
 
     fn handle_envelope_text(&mut self, text: &str, settings: &AppSettings) {
@@ -445,7 +559,8 @@ impl ReceiverEngine {
                 }
                 self.toast(
                     ToastLevel::Warn,
-                    format!("接收不完整：{display}缺 {missing} 块｜请在外网电脑右键托盘 →“重发上一个文件”"),
+                    "接收不完整",
+                    format!("{display}缺 {missing} 块。请让发送方重发。"),
                     8000,
                 );
             }
@@ -569,7 +684,11 @@ impl ReceiverEngine {
             },
             Err(_) => return,
         }
-        let _ = self.try_auto_restore(&transfer, &settings);
+        if self.try_auto_restore(&transfer, &settings) {
+            if let Some(t) = self.recent.iter_mut().find(|t| t.id == transfer.id) {
+                t.restored = true;
+            }
+        }
     }
 
     /// 驱动定时逻辑（`now` 传 `clock.now()`；建议 ≤50ms 调用一次）。
@@ -594,28 +713,77 @@ impl ReceiverEngine {
             return false;
         }
         let Some(transfer) = self.recent.back().cloned() else {
-            self.toast(ToastLevel::Info, "还没有收到可还原的外网数据".into(), 3000);
+            self.toast(
+                ToastLevel::Info,
+                "还没有收到可粘贴的内容",
+                "收到文件包或图片后会显示在这里。".into(),
+                3000,
+            );
+            return false;
+        };
+        self.paste_received_inner(&transfer.id, &settings)
+    }
+
+    /// 把最近记录中的指定一条重新写入剪贴板（“最近接收”行的再次粘贴）。
+    pub fn paste_received(&mut self, id: &str) -> bool {
+        let before = self.state_key();
+        let settings = self.settings.snapshot();
+        let ok = if settings.mode == MODE_RECEIVER && is_safe_transfer_id(id) {
+            self.paste_received_inner(id, &settings)
+        } else {
+            false
+        };
+        self.emit_state_if_changed(before);
+        ok
+    }
+
+    fn paste_received_inner(&mut self, id: &str, settings: &AppSettings) -> bool {
+        let Some(transfer) = self.recent.iter().find(|t| t.id == id).cloned() else {
             return false;
         };
         if transfer.contains_executable && !settings.allow_executable_paste {
-            self.toast(
-                ToastLevel::Warn,
-                "收到含可执行文件的文件包，已保存在接收目录，未写入剪贴板。可在托盘「打开接收目录」中处理。".into(),
-                7000,
-            );
+            self.toast_spec(ToastSpec {
+                kind: "receiver".into(),
+                level: ToastLevel::Warn,
+                variant: "warning".into(),
+                title: "已保存，未写回剪贴板".into(),
+                body: format!("「{}」含可执行文件，已存入接收目录。", transfer.name),
+                note: String::new(),
+                index: None,
+                total: None,
+                action: Some(ToastAction {
+                    action: "open-position".into(),
+                    label: "打开位置".into(),
+                    target: transfer.id.clone(),
+                }),
+                duration_ms: 7000,
+                update: false,
+            });
             return false;
         }
         if self.try_auto_restore(&transfer, &settings) {
-            self.toast(
-                ToastLevel::Info,
-                format!("已写回剪贴板：{}｜直接 Ctrl+V 粘贴", transfer.name),
-                3000,
-            );
+            if let Some(t) = self.recent.iter_mut().find(|t| t.id == transfer.id) {
+                t.restored = true;
+            }
+            self.toast_spec(ToastSpec {
+                kind: "receiver".into(),
+                level: ToastLevel::Success,
+                variant: "success".into(),
+                title: "已重新放入剪贴板".into(),
+                body: format!("「{}」可以直接粘贴。", transfer.name),
+                note: String::new(),
+                index: None,
+                total: None,
+                action: None,
+                duration_ms: 4000,
+                update: false,
+            });
             true
         } else {
             self.toast(
                 ToastLevel::Error,
-                format!("写回剪贴板失败：{}", transfer.name),
+                "写回剪贴板失败",
+                format!("未能放入「{}」，请稍后再试。", transfer.name),
                 5000,
             );
             false
@@ -739,12 +907,12 @@ impl ReceiverEngine {
                 if package.kind != TransferKind::Text && is_safe_transfer_id(id) {
                     let _ = fs::remove_dir_all(self.received_dir().join(id));
                 }
-                self.toast(ToastLevel::Error, format!("接收失败：{msg}"), 5000);
+                self.toast(ToastLevel::Error, "接收失败", msg, 5000);
                 return;
             }
         };
         let kind = staged.kind.unwrap_or(TransferKind::Text);
-        let transfer = CompletedTransfer {
+        let mut transfer = CompletedTransfer {
             id: id.to_string(),
             kind,
             name: staged.display_name,
@@ -755,14 +923,13 @@ impl ReceiverEngine {
             completed_at: self.clock.now(),
             contains_executable: staged.contains_executable,
             text_content: staged.text_content,
+            restored: false,
         };
+        let restored =
+            settings.auto_restore_on_receive && self.try_auto_restore(&transfer, settings);
+        transfer.restored = restored;
         self.add_recent(transfer.clone());
         self.mark_completed(id);
-        let restored = if settings.auto_restore_on_receive {
-            self.try_auto_restore(&transfer, settings)
-        } else {
-            false
-        };
         self.report_current_progress_or_hide();
         (self.events)(EngineEvent::ReceiveCompleted(CompletedSummary {
             id: transfer.id.clone(),
@@ -772,22 +939,54 @@ impl ReceiverEngine {
             saved: transfer.kind != TransferKind::Text,
             restored,
         }));
-        let how = if restored {
-            "｜剪贴板已还原，直接 Ctrl+V 粘贴".to_string()
-        } else if transfer.contains_executable && !settings.allow_executable_paste {
-            "｜含可执行文件，已保存到接收目录，未写入剪贴板".to_string()
+        let blocked = transfer.contains_executable && !settings.allow_executable_paste;
+        if restored {
+            self.toast_spec(ToastSpec {
+                kind: "receiver".into(),
+                level: ToastLevel::Success,
+                variant: "success".into(),
+                title: format!("已收到「{}」", transfer.name),
+                body: "已放进剪贴板，直接粘贴。".into(),
+                note: String::new(),
+                index: None,
+                total: None,
+                action: None,
+                duration_ms: 4000,
+                update: false,
+            });
+        } else if blocked {
+            self.toast_spec(ToastSpec {
+                kind: "receiver".into(),
+                level: ToastLevel::Warn,
+                variant: "warning".into(),
+                title: "已保存，未写回剪贴板".into(),
+                body: format!("「{}」含可执行文件，已存入接收目录。", transfer.name),
+                note: String::new(),
+                index: None,
+                total: None,
+                action: Some(ToastAction {
+                    action: "open-position".into(),
+                    label: "打开位置".into(),
+                    target: transfer.id.clone(),
+                }),
+                duration_ms: 7000,
+                update: false,
+            });
         } else if !settings.auto_restore_on_receive {
-            "｜已保存到接收目录，可右键托盘 →“粘贴最近接收”".to_string()
+            self.toast(
+                ToastLevel::Info,
+                "已收到，已保存",
+                format!("「{}」已存入接收目录，可稍后粘贴。", transfer.name),
+                5000,
+            );
         } else {
-            "｜写入剪贴板失败，可右键托盘 →“粘贴最近接收”".to_string()
-        };
-        let size = format_bytes(transfer.size_bytes);
-        let msg = match transfer.kind {
-            TransferKind::Files => format!("已收到 {}（{size}）{how}", transfer.name),
-            TransferKind::Image => format!("已收到图片 {}（{size}）{how}", transfer.name),
-            TransferKind::Text => format!("已收到文本（{size}）{how}"),
-        };
-        self.toast(ToastLevel::Info, msg, 4000);
+            self.toast(
+                ToastLevel::Warn,
+                "已收到，写回剪贴板失败",
+                format!("「{}」已存入接收目录，可稍后再次粘贴。", transfer.name),
+                6000,
+            );
+        }
         self.cleanup_old_received(false);
     }
 
@@ -857,5 +1056,126 @@ impl ReceiverEngine {
                 let _ = fs::remove_dir_all(entry.path());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod ux_v3_recent_tests {
+    use super::*;
+    use crate::envelope::encode_parts;
+    use crate::model::{PlatformError, ReadFlags, WriteReceipt};
+    use std::sync::Mutex;
+
+    struct TestClock(Mutex<Instant>);
+
+    impl Clock for TestClock {
+        fn now(&self) -> Instant {
+            *self.0.lock().unwrap()
+        }
+    }
+
+    struct TestSettings(Mutex<AppSettings>);
+
+    impl SettingsHandle for TestSettings {
+        fn snapshot(&self) -> AppSettings {
+            self.0.lock().unwrap().clone()
+        }
+    }
+
+    struct ReadOnlyPlatform;
+
+    impl ClipboardPlatform for ReadOnlyPlatform {
+        fn change_count(&self) -> Result<u64, PlatformError> {
+            Ok(1)
+        }
+
+        fn read(&self, _flags: ReadFlags) -> Result<Option<ClipboardSnapshot>, PlatformError> {
+            Ok(None)
+        }
+
+        fn write(&self, _write: ClipboardWrite) -> Result<WriteReceipt, PlatformError> {
+            Err(PlatformError::new("接收测试不应写剪贴板"))
+        }
+    }
+
+    #[test]
+    fn recent_list_hides_active_transfer_until_stall_warning_changes_state() {
+        let data_dir = std::env::temp_dir().join(format!(
+            "clipboard-bridge-ux-v3-receiver-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&data_dir);
+        fs::create_dir_all(&data_dir).unwrap();
+
+        let base = Instant::now();
+        let clock = Arc::new(TestClock(Mutex::new(base)));
+        let state_changes = Arc::new(Mutex::new(0usize));
+        let sink_changes = state_changes.clone();
+        let sink: EventSink = Box::new(move |event| {
+            if matches!(event, EngineEvent::StateChanged) {
+                *sink_changes.lock().unwrap() += 1;
+            }
+        });
+        let platform: Arc<dyn ClipboardPlatform> = Arc::new(ReadOnlyPlatform);
+        let settings: Arc<dyn SettingsHandle> =
+            Arc::new(TestSettings(Mutex::new(AppSettings::default())));
+        let clock_port: Arc<dyn Clock> = clock.clone();
+        let mut engine =
+            ReceiverEngine::new(platform, settings, clock_port, sink, data_dir.clone());
+        engine.set_stall_warn_ms(10);
+
+        // A small, incompressible payload forced into several parts; feeding only the first
+        // part leaves an active incomplete session in the assembler.
+        let mut random = 0x1234_5678u32;
+        let mut payload = Vec::with_capacity(2048);
+        for _ in 0..2048 {
+            random ^= random << 13;
+            random ^= random >> 17;
+            random ^= random << 5;
+            payload.push((random & 0xff) as u8);
+        }
+        let package = TransferPackage {
+            kind: TransferKind::Files,
+            name: "缺块示例.bin".into(),
+            payload,
+        };
+        let parts = encode_parts(&package, 700).unwrap();
+        assert!(parts.len() > 1);
+        engine.on_text_snapshot(ClipboardSnapshot {
+            sequence: 1,
+            content: ClipboardContent::Text(parts[0].clone()),
+            rich_text: false,
+        });
+        assert!(
+            engine.recent_entries().is_empty(),
+            "正在传输的会话应留在进度浮窗，不进入最近接收"
+        );
+
+        *state_changes.lock().unwrap() = 0;
+        let after_stall = base + Duration::from_millis(50);
+        *clock.0.lock().unwrap() = after_stall;
+        engine.tick(after_stall);
+
+        let recent = engine.recent_entries();
+        assert_eq!(recent.len(), 1);
+        assert_eq!(recent[0].name, "缺块示例.bin");
+        assert_eq!(recent[0].status, "missing");
+        assert!(recent[0].stalled);
+        assert_eq!(recent[0].received, 1);
+        assert_eq!(recent[0].total, parts.len() as u32);
+        assert_eq!(recent[0].missing_count, parts.len() as u32 - 1);
+        assert!(
+            *state_changes.lock().unwrap() > 0,
+            "首次停滞警告必须发出 StateChanged，设置页才会刷新最近接收"
+        );
+
+        // A second tick with no new activity keeps the row but does not churn the UI.
+        *state_changes.lock().unwrap() = 0;
+        engine.tick(after_stall + Duration::from_millis(10));
+        assert_eq!(engine.recent_entries().len(), 1);
+        assert_eq!(*state_changes.lock().unwrap(), 0);
+
+        drop(engine);
+        let _ = fs::remove_dir_all(data_dir);
     }
 }

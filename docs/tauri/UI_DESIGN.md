@@ -1,6 +1,6 @@
 # 剪贴桥 ClipboardBridge · Tauri 桌面 UI 设计方案
 
-> **UX V3 体验修订草案（2027-01-01，待确认）**：新的精简文案、异步反馈、最近接收、新标志、托盘菜单与「Powered by jingzhi」签名原型在 [`prototype/ux-v3/`](prototype/ux-v3/)，说明见 [`UX_V3_DRAFT.md`](UX_V3_DRAFT.md)。下列「纸桥 / Paper Bridge」V2 内容及其旧截图保留作设计追溯，其中 10/3 MB、1–100 MB 等是 V2 历史原型值；**当前生产默认是阈值 25 MB、每块 5 MiB、自动打包上限默认 50 MB 可调 1–1024 MB**（见 UX_V3_DRAFT §5 与 PRD §4.4）。本轮生产只同步了这组默认/范围参数与对应测试，未改生产界面、托盘、logo 或异步流程。
+> **UX V3 已进入生产（2027-01-01）**：发送端本机优先异步准备、同一 Toast 原地更新、分块进度与停止、接收端最近接收、首次启动方向选择、新标志「双端一线」、单个方向下拉、托盘色点与「Powered by jingzhi」签名的设计口径、实现清单和测试见 [`UX_V3_DRAFT.md`](UX_V3_DRAFT.md)；可交互原型与旧截图在 [`prototype/ux-v3/`](prototype/ux-v3/)。下列「纸桥 / Paper Bridge」V2 内容仅作设计追溯：其中 10/3 MB、1–100 MB 等是 V2 历史值，**当前生产默认是阈值 25 MB、每块 5 MiB、自动打包上限默认 50 MB 可调 1–1024 MB**；旧 V2 双模式卡、图片格式/质量/最大边、兼容模式开关、1.5 秒还原与渐进式启动提示不再代表生产界面。生产实现位于 `desktop/src/`、`desktop/src-tauri/src/` 与 `clip-core`；原生标题条与托盘菜单宽度由系统绘制。
 >
 > **历史规划文档（2027-01-01 仓库清理后注）**：本文与 `prototype/`、`screenshots/` 记录 V2 的视觉设计与本地原型，保留用于追溯设计来源。文中引用的 1.0.0 C# 文件（`SettingsForm.cs`、`CONTRACTS.md` 等）已从当前代码树移除；标注 JSON 里的旧实现来源是历史出处，不是构建依赖。当前可运行界面在 `desktop/src/`，交互契约见 [`APP_IPC.md`](APP_IPC.md)。
 

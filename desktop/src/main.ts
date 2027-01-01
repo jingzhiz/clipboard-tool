@@ -10,6 +10,7 @@
 import "./styles/tokens.css";
 import "./styles/ui.css";
 import "./styles/settings.css";
+import "./styles/ux-v3.css";
 import "./styles/overlays.css";
 import { ICON_SPRITE } from "./icons";
 import { detectWindowKind, showFatal } from "./dom";

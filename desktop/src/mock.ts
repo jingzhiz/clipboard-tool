@@ -6,6 +6,7 @@
  *   ?win=settings|progress|toast   choose window
  *   &mode=sender|receiver          initial mode for the mock settings
  *   &platform=macos|windows        mock platform (shows the macOS notification row)
+ *   &recent=1                      seed the receiver's three-row "最近接收" list
  *   &state=stalled                 progress preview state; &state=warning|info|error|receiver for toasts
  *
  * Console/demo API: window.__clipMock
@@ -20,6 +21,7 @@ import {
   type ReceiveProgressEvent,
   type ReceiveProgressPayload,
   type RuntimeView,
+  type RecentEntry,
   type SaveError,
   type SaveOutcome,
   type SendProgressEvent,
@@ -63,7 +65,49 @@ export function createMockBackend(): Backend {
     platform: isMac ? "macos" : "windows",
     autostartEffective: initialSettings.autoStart,
     notificationStatus: isMac ? "unknown" : "not_supported",
+    firstRun: params.get("firstRun") === "1",
   };
+  const recentSeed: RecentEntry[] =
+    params.get("recent") === "1"
+      ? [
+          {
+            id: "mock-restored",
+            name: "设计稿.zip",
+            kind: "files",
+            status: "restored",
+            sizeBytes: 28_101_837,
+            ageSeconds: 0,
+            received: 1,
+            total: 1,
+            missingCount: 0,
+            stalled: false,
+          },
+          {
+            id: "mock-blocked",
+            name: "安装工具.exe",
+            kind: "files",
+            status: "blocked",
+            sizeBytes: 19_083_418,
+            ageSeconds: 150,
+            received: 1,
+            total: 1,
+            missingCount: 0,
+            stalled: false,
+          },
+          {
+            id: "mock-missing",
+            name: "产品演示.mp4",
+            kind: "files",
+            status: "missing",
+            sizeBytes: 52_428_800,
+            ageSeconds: 420,
+            received: 12,
+            total: 16,
+            missingCount: 4,
+            stalled: true,
+          },
+        ]
+      : [];
   let runtime: RuntimeView = {
     mode: initialSettings.mode,
     sending: false,
@@ -71,6 +115,8 @@ export function createMockBackend(): Backend {
     autostartEffective: initialSettings.autoStart,
     notificationStatus: view.notificationStatus,
     revision: view.revision,
+    preparing: false,
+    recent: recentSeed,
   };
 
   let latency = 160;
@@ -213,6 +259,48 @@ export function createMockBackend(): Backend {
       // The toast window is click-through in Tauri; the mock just resolves.
     },
 
+    async stopSending(): Promise<boolean> {
+      runtime = { ...runtime, sending: false };
+      publish("state", { ...runtime });
+      return true;
+    },
+
+    async pasteReceived(_id: string): Promise<boolean> {
+      const row = runtime.recent.find((r) => r.id === _id);
+      if (!row) return false;
+      row.status = "restored";
+      publish("state", { ...runtime });
+      return true;
+    },
+
+    async completeFirstRun(mode): Promise<void> {
+      view = {
+        ...view,
+        firstRun: false,
+        revision: view.revision + 1,
+        settings: normalizeSettings({ ...view.settings, mode }),
+      };
+      runtime = { ...runtime, mode, revision: view.revision };
+      publish("settings", cloneView(view));
+      publish("state", { ...runtime });
+    },
+
+    async openSettings(focus?: string): Promise<void> {
+      console.info("[clipboard-tool mock] open_settings", focus ?? "");
+    },
+
+    async openReceived(_id?: string): Promise<void> {
+      console.info("[clipboard-tool mock] open_received", _id);
+    },
+
+    async resizeToast(_height: number): Promise<void> {
+      /* browser preview: no OS window to resize */
+    },
+
+    async setSettingsTitle(_firstRun: boolean): Promise<void> {
+      /* browser preview: document.title is handled by settings.ts */
+    },
+
     async onSettings(cb) {
       local.settings.add(cb);
       return () => {
@@ -242,6 +330,9 @@ export function createMockBackend(): Backend {
       return () => {
         local.toast.delete(cb);
       };
+    },
+    async onSettingsFocus() {
+      return () => {};
     },
 
     emitReady(_kind) {
@@ -283,8 +374,12 @@ export function createMockBackend(): Backend {
         token: ++toastToken,
         kind: view.settings.mode,
         level: "info",
+        variant: "info",
+        body: "",
+        note: "",
         durationMs: 5000,
         ...payload,
+        title: payload.title ?? "提示",
       };
       publish("toast", ev);
     },

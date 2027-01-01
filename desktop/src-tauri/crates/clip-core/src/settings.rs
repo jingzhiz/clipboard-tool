@@ -68,8 +68,10 @@ impl Default for AppSettings {
             chunk_threshold_megabytes: 25,
             chunk_payload_chars: 5 * 1024 * 1024,
             chunk_interval_ms: 300,
-            text_only_clipboard_write: true,
-            restore_native_after_send: true,
+            // UX V3: local paste is native-first. The envelope text and the original native
+            // format coexist in the clipboard, so there is no 1.5 second text-only window.
+            text_only_clipboard_write: false,
+            restore_native_after_send: false,
             auto_restore_on_receive: true,
             receive_retention_days: 3,
             auto_start: false,
@@ -232,11 +234,19 @@ pub fn parse_settings_bytes(bytes: &[u8]) -> Result<AppSettings, SettingsParseEr
     if let Some(v) = get_int(&obj, "chunkIntervalMs") {
         s.chunk_interval_ms = i32_sat(v);
     }
-    if let Some(v) = get_bool(&obj, "textOnlyClipboardWrite") {
+    let text_only_raw = get_bool(&obj, "textOnlyClipboardWrite");
+    let restore_native_raw = get_bool(&obj, "restoreNativeAfterSend");
+    if let Some(v) = text_only_raw {
         s.text_only_clipboard_write = v;
     }
-    if let Some(v) = get_bool(&obj, "restoreNativeAfterSend") {
+    if let Some(v) = restore_native_raw {
         s.restore_native_after_send = v;
+    }
+    // The old hidden pair (text-only + timed native restore) was the previous default, not
+    // a user choice. Upgrade that pair once; custom values keep their behaviour.
+    if text_only_raw == Some(true) && restore_native_raw == Some(true) {
+        s.text_only_clipboard_write = false;
+        s.restore_native_after_send = false;
     }
     if let Some(v) = get_bool(&obj, "autoRestoreOnReceive") {
         s.auto_restore_on_receive = v;
@@ -547,8 +557,8 @@ mod tests {
         assert_eq!(d.chunk_threshold_megabytes, 25);
         assert_eq!(d.chunk_payload_chars, 5 * 1024 * 1024);
         assert_eq!(d.chunk_interval_ms, 300);
-        assert!(d.text_only_clipboard_write);
-        assert!(d.restore_native_after_send);
+        assert!(!d.text_only_clipboard_write);
+        assert!(!d.restore_native_after_send);
         assert!(d.auto_restore_on_receive);
         assert_eq!(d.receive_retention_days, 3);
         assert!(!d.auto_start);
@@ -921,5 +931,41 @@ mod tests {
         let mut bad = AppSettings::default();
         bad.mode = "x".into();
         assert_eq!(h.update(bad).mode, "receiver");
+    }
+
+    #[test]
+    fn ux_v3_defaults_are_local_first_and_legacy_hidden_pair_upgrades() {
+        let defaults = AppSettings::default();
+        assert!(!defaults.text_only_clipboard_write);
+        assert!(!defaults.restore_native_after_send);
+        assert_eq!(defaults.max_auto_pack_megabytes, 50);
+        assert_eq!(defaults.chunk_threshold_megabytes, 25);
+        assert_eq!(defaults.chunk_payload_chars, 5 * 1024 * 1024);
+
+        let upgraded = parse_settings_bytes(
+            br#"{"textOnlyClipboardWrite":true,"restoreNativeAfterSend":true}"#,
+        )
+        .unwrap();
+        assert!(!upgraded.text_only_clipboard_write);
+        assert!(!upgraded.restore_native_after_send);
+
+        let custom_text_only = parse_settings_bytes(
+            br#"{"textOnlyClipboardWrite":true,"restoreNativeAfterSend":false}"#,
+        )
+        .unwrap();
+        assert!(custom_text_only.text_only_clipboard_write);
+        assert!(!custom_text_only.restore_native_after_send);
+
+        let custom_restore = parse_settings_bytes(
+            br#"{"textOnlyClipboardWrite":false,"restoreNativeAfterSend":true}"#,
+        )
+        .unwrap();
+        assert!(!custom_restore.text_only_clipboard_write);
+        assert!(custom_restore.restore_native_after_send);
+
+        let ceiling = parse_settings_bytes(br#"{"maxAutoPackMegabytes":4096}"#)
+            .unwrap()
+            .normalize();
+        assert_eq!(ceiling.max_auto_pack_megabytes, 1024);
     }
 }

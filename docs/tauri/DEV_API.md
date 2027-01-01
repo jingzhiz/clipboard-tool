@@ -1,6 +1,6 @@
 # 剪贴桥 Tauri 2 · 核心开发 API（DEV_API）
 
-> 状态：2027-01-01 与 `desktop/src-tauri/crates/clip-core/src/**`、`clip-platform-*/src/**` 的实现对齐。本文是 `clip-core` 稳定导出面的索引；逐字段文档以源码注释与 `cargo doc -p clip-core --no-deps` 为准。壳层只通过 `clip_core::*` 与 `clip_desktop_lib` 内部适配层交互。
+> 状态：2027-01-01 与 `desktop/src-tauri/crates/clip-core/src/**`、`clip-platform-*/src/**` 的实现对齐（含 UX V3 本机优先写入、可停止分块与最近接收读模型；口径见 [`UX_V3_DRAFT.md`](UX_V3_DRAFT.md)）。本文是 `clip-core` 稳定导出面的索引；逐字段文档以源码注释与 `cargo doc -p clip-core --no-deps` 为准。壳层只通过 `clip_core::*` 与 `clip_desktop_lib` 内部适配层交互。
 
 ## 1. Crate 分层与职责
 
@@ -158,8 +158,9 @@ impl SenderEngine {
     pub fn with_data_dir(platform: Arc<dyn ClipboardPlatform>, settings: Arc<dyn SettingsHandle>, clock: Arc<dyn Clock>, events: EventSink, data_dir: PathBuf) -> Self;
     pub fn on_clipboard_snapshot(&mut self, snapshot: ClipboardSnapshot);
     pub fn tick(&mut self, now: Instant);
-    pub fn notify_external_change(&mut self);
+    pub fn notify_external_change(&mut self) -> bool;
     pub fn resend_last(&mut self) -> bool;
+    pub fn stop_sending(&mut self) -> bool;
     pub fn cancel(&mut self);
     pub fn is_sending(&self) -> bool;
     pub fn has_last_job(&self) -> bool;
@@ -182,6 +183,7 @@ impl ReceiverEngine {
     pub fn has_completed(&self) -> bool;
     pub fn latest(&self) -> Option<&CompletedTransfer>;
     pub fn recent_transfers(&self) -> &VecDeque<CompletedTransfer>;
+    pub fn recent_entries(&self) -> Vec<RecentEntry>;
     pub fn received_dir(&self) -> PathBuf;
     pub fn last_own_sequence(&self) -> Option<u64>;
     pub fn is_restore_pending(&self) -> bool;
@@ -189,7 +191,7 @@ impl ReceiverEngine {
 }
 ```
 
-发送端关键行为：纯文本不改写；文件/图片按设置自动打包；`chunk_threshold_megabytes` 触发分块，`chunk_interval_ms` 节拍写入；连续写失败 3 次停止；可取消、可重发上一个任务；发送完成后约 1.5 s 还原本地剪贴板；`text_only_clipboard_write` 只写纯文本信封。接收端关键行为：仅接收端处理 `T=T`/`T=I`/`T=F` 信封；组装校验后落盘/写回，风险扩展名默认拒绝自动写回；自动还原前过滤已存在文件；保留最近 10 次记录与最近 64 个已处理 ID（防重复落盘）；每 15 s 停滞告警，300 s 清理陈旧进度，600 s 清理过期接收目录；重复完整信封不新增目录，安静约 2 s 后允许静默还原原生内容。
+发送端关键行为：**默认本机优先**——纯文本不改写；文件/图片在后台按设置准备，期间不改剪贴板；准备好后一次 `ClipboardWrite::Envelope { text, native: Some(...) }` 写入（多块的每一块都带原生格式），随后只发准备好的 Toast，不等待 1.5 s、不额外还原、不覆盖后续外部复制；`notify_external_change()` 返回是否丢弃了一个在途准备，壳层据此只收起对应的 loading/progress Toast。`chunk_threshold_megabytes` 触发分块，`chunk_interval_ms` 节拍写入；`stop_sending()` 停止当前分块但保留可重发任务；连续写失败 3 次停止；`text_only_clipboard_write=true`（兼容模式，界面不暴露）退回只写信封文本，并按 `restore_native_after_send` 决定是否定时还原。接收端关键行为：仅接收端处理 `T=T`/`T=I`/`T=F` 信封；组装校验后落盘/写回，风险扩展名默认拒绝自动写回；自动还原前过滤已存在文件；保留最近 10 次记录与最近 64 个已处理 ID（防重复落盘）；每 15 s 停滞告警，300 s 清理陈旧进度，600 s 清理过期接收目录；`recent_entries()` 读模型返回已写回/仅保存/缺块行（停滞前不显示活跃传输）；重复完整信封不新增目录，安静约 2 s 后允许静默还原原生内容。
 
 ### 2.9 平台层摘要
 
@@ -215,7 +217,7 @@ assert_eq!(out.payload, pkg.payload);
 
 ## 4. 测试与契约基线
 
-- `cargo test -p clip-core`：库内 86 个单测 + `tests/golden.rs` 4 个 golden 集成测试；本次 Windows 本地 0 failed、0 warning（清理 3 个 dead_code 后）。golden 细节与严格化差异见 `GOLDEN.md` §5.1。
-- `cargo test --workspace`（Windows host）：`clip-core` 86 + golden 4 + `clip-desktop` 7 + `clip-platform-macos` 24（纯逻辑）+ `clip-platform-windows` 34 = **155 passed**；2 个文档示例 `ignored`。macOS 目标需在 CI/真机验证。
+- `cargo test -p clip-core`：库内 91 个单测（含本机优先/每块原生/外部复制丢弃旧准备、停滞最近列表、新旧设置迁移）+ `tests/golden.rs` 4 个 golden 集成测试；UX V3 收尾时 Windows 本地 0 failed、0 warning。golden 细节与严格化差异见 `GOLDEN.md` §5.1。
+- `cargo test --workspace`（Windows host）：`clip-core` 91 + golden 4 + `clip-desktop` 7（含托盘模式色图标）+ `clip-platform-macos` 24（纯逻辑）+ `clip-platform-windows` 34 = **160 passed**；2 个文档示例 `ignored`。macOS 目标需在 CI/真机验证。
 - `qa/e2e-tauri.ps1`：真实 Windows 桌面 E2E，覆盖发送/接收、分块、图片、文件，并通过 `clip-core` 的 `qa_oracle` 示例完成 V2 协议往返核对；使用说明与最近一次结果见 `E2E_TAURI.md`。
 - 协议/设置字段/UI 行为分别以 `PRD.md`、`TECH_PLAN.md`、`APP_IPC.md`、`UI_DESIGN.md`、`TEST_PLAN.md` 为准（设计文档中的旧实现路径为历史背景，当前代码仅在 `desktop/`）；实现与旧协议有意的安全收紧仅在 `GOLDEN.md` §5.1 登记，不静默修改 golden。

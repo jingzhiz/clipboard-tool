@@ -50,7 +50,7 @@ export async function mountProgress(app: HTMLElement): Promise<void> {
         </div>
         <div class="popup-progress" role="progressbar" aria-label="接收进度" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0" data-popup-progress><span data-popup-bar></span></div>
         <p class="popup-missing" data-popup-missing data-testid="progress-missing" hidden><strong data-popup-missing-count></strong><span data-popup-missing-list></span></p>
-        <div class="popup-hint" data-popup-hint data-testid="progress-hint" hidden>${icon("i-alert", "icon-sm")}<span>请在外网电脑右键托盘 →“重发上一个文件”</span></div>
+<div class="popup-hint" data-popup-hint data-testid="progress-hint" hidden>${icon("i-alert", "icon-sm")}<span>请让发送方重新复制该文件再发</span></div>
       </section>
     </div>`;
 
@@ -127,7 +127,7 @@ export async function mountProgress(app: HTMLElement): Promise<void> {
       progressEl?.setAttribute("aria-valuetext", `已收 ${received} / ${total} 块，${details}`);
       popup!.setAttribute(
         "aria-label",
-        `接收不完整：${name}，已收 ${received} / ${total} 块，${details}。请在外网电脑右键托盘，选择重发上一个文件。`,
+        `接收不完整：${name}，已收 ${received} / ${total} 块，${details}。请让发送方重新复制该文件再发。`,
       );
     } else {
       popup!.setAttribute("aria-label", `正在接收 ${name}，已收 ${received} / ${total} 块，${pct}%`);

@@ -7,7 +7,7 @@
  */
 import { getBackend } from "./ipc";
 import { SettingsStore, errorMessage, type StoreState } from "./store";
-import type { ImageEncoding, Mode, OpenDirKind, Platform, SendProgressEvent, Settings, SettingsView } from "./types";
+import type { Mode, OpenDirKind, Platform, RecentEntry, SendProgressEvent, Settings, SettingsView } from "./types";
 import {
   CHARS_PER_MB,
   formatNumeric,
@@ -18,7 +18,24 @@ import {
   type NumericField,
 } from "./validation";
 import { $, icon, type IconName } from "./dom";
-import { appShellHtml, receiverPageHtml, senderPageHtml } from "./templates";
+import { appShellHtml, firstRunHtml, receiverPageHtml, senderPageHtml } from "./templates";
+
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch] ?? ch);
+}
+
+function formatSize(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${bytes} B`;
+}
+
+function formatAge(seconds: number): string {
+  if (seconds < 60) return "刚刚";
+  if (seconds < 3600) return `${Math.floor(seconds / 60)} 分钟前`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)} 小时前`;
+  return `${Math.floor(seconds / 86400)} 天前`;
+}
 
 function notifyInfo(status: string): { label: string; cls: string } {
   switch (status) {
@@ -48,7 +65,6 @@ export async function mountSettings(app: HTMLElement): Promise<void> {
   let shell: HTMLElement | null = null;
   let renderedMode: Mode | null = null;
   const localNumErrors = new Map<NumericField, string>();
-  let savedFadeTimer: number | undefined;
   let dirErrorTimer: number | undefined;
   let notifyError: string | null = null;
   let dialogEl: HTMLElement | null = null;
@@ -56,6 +72,11 @@ export async function mountSettings(app: HTMLElement): Promise<void> {
   let dialogTrigger: HTMLElement | null = null;
   let resetHadFailure = false;
   let sendProgress: SendProgressEvent | null = null;
+  let storeSubscribed = false;
+let lastRecentKey = "";
+let recentEntries: RecentEntry[] = [];
+let recentSyncedAt = 0;
+let firstRunBusy = false;
 
   // ------------------------------------------------------------------ helpers
 
@@ -81,20 +102,17 @@ export async function mountSettings(app: HTMLElement): Promise<void> {
 
   // ------------------------------------------------------------------ rendering
 
-  function updateHead(mode: Mode, platform: Platform): void {
+  function updateHead(mode: Mode, _platform: Platform): void {
     const texts =
       mode === "sender"
         ? {
-            eyebrow: "当前模式 · 外网这一端",
-            title: "发送端设置",
-            desc: "复制文件或图片，自动打包成信封；粘进跨网通道后，内网自动拼回。",
+            title: "发送端",
+            desc: "复制后照常粘贴，后台准备跨网内容。",
           }
         : {
-            eyebrow: "当前模式 · 内网这一端",
-            title: "接收端设置",
-            desc: `普通复制粘贴不受影响；完整信封拼回后按开关写回，直接 ${platform === "macos" ? "⌘V" : "Ctrl+V"}。`,
+            title: "接收端",
+            desc: "完整拼回后自动放进剪贴板，直接粘贴。",
           };
-    setText("[data-page-eyebrow]", texts.eyebrow);
     setText("[data-page-title]", texts.title);
     setText("[data-page-desc]", texts.desc);
   }
@@ -105,6 +123,7 @@ export async function mountSettings(app: HTMLElement): Promise<void> {
     if (!pageBody) return;
     renderedMode = mode;
     pageBody.innerHTML = mode === "sender" ? senderPageHtml() : receiverPageHtml();
+    lastRecentKey = "";
     localNumErrors.clear();
     notifyError = null;
     if (dirErrorTimer !== undefined) {
@@ -113,13 +132,12 @@ export async function mountSettings(app: HTMLElement): Promise<void> {
     }
     document.body.classList.toggle("mode-sender", mode === "sender");
     document.body.classList.toggle("mode-receiver", mode === "receiver");
-    document.title = mode === "sender" ? "剪贴桥 · 发送端设置" : "剪贴桥 · 接收端设置";
-    for (const card of Array.from(shell.querySelectorAll<HTMLButtonElement>(".mode-card[data-mode]"))) {
-      const active = card.dataset.mode === mode;
-      card.classList.toggle("is-active", active);
-      card.setAttribute("aria-pressed", active ? "true" : "false");
-      if (active) card.setAttribute("aria-current", "page");
-      else card.removeAttribute("aria-current");
+    document.title = "ClipboardBridge / 设置";
+    const picker = shell.querySelector<HTMLDetailsElement>("[data-direction-picker]");
+    if (picker) picker.open = false;
+    setText("[data-direction-value]", mode === "sender" ? "发送端" : "接收端");
+    for (const option of Array.from(shell.querySelectorAll<HTMLButtonElement>(".direction-option[data-mode]"))) {
+      option.setAttribute("aria-selected", option.dataset.mode === mode ? "true" : "false");
     }
     applyPlatform(platform);
   }
@@ -167,7 +185,6 @@ export async function mountSettings(app: HTMLElement): Promise<void> {
     // dependent controls (PRD §4.3 / §4.4): disabled and dimmed, never hidden
     setNumberDisabled("chunkThresholdMegabytes", !form.chunkingEnabled);
     setNumberDisabled("chunkPayloadMb", !form.chunkingEnabled);
-    setNumberDisabled("jpegQuality", form.imageEncoding === "png");
   }
 
   function patchDerived(state: StoreState): void {
@@ -180,13 +197,11 @@ export async function mountSettings(app: HTMLElement): Promise<void> {
     if (rule) {
       const on = form.chunkingEnabled;
       rule.classList.toggle("is-off", !on);
-      const tag = rule.querySelector<HTMLElement>("[data-rule-tag]");
       const text = rule.querySelector<HTMLElement>("[data-rule-text]");
-      if (tag) tag.textContent = on ? "当前规则" : "分块关闭";
       if (text) {
         text.textContent = on
-          ? `超过 ${form.chunkThresholdMegabytes} MB，每块 ${formatNumeric("chunkPayloadMb", form.chunkPayloadChars / CHARS_PER_MB)} MB`
-          : "整份一次写完，不再拆分";
+          ? `超过 ${form.chunkThresholdMegabytes} MB 时，每块 ${formatNumeric("chunkPayloadMb", form.chunkPayloadChars / CHARS_PER_MB)} MB`
+          : "自动分块已关闭，整份一次准备";
       }
     }
 
@@ -195,11 +210,11 @@ export async function mountSettings(app: HTMLElement): Promise<void> {
       const auto = form.autoRestoreOnReceive;
       preview.classList.toggle("is-save-only", !auto);
       const title = preview.querySelector<HTMLElement>("[data-paste-title]");
-      if (title) title.textContent = auto ? "自动写回后，直接粘贴" : "已关闭自动写回，只保存文件";
+      if (title) title.textContent = auto ? "写回后可直接粘贴" : "已关闭自动写回，只保存文件";
       preview.setAttribute(
         "aria-label",
         auto
-          ? "自动写回后恢复为原生剪贴板内容，可直接粘贴"
+          ? "写回后可直接粘贴文件、文件夹和图片"
           : "已关闭自动写回：完整信封只保存到接收目录，不写入剪贴板",
       );
     }
@@ -213,8 +228,8 @@ export async function mountSettings(app: HTMLElement): Promise<void> {
       if (st) st.textContent = risky ? "已允许写回可执行文件包" : "可执行文件包默认只保存";
       if (sp) {
         sp.textContent = risky
-          ? "当前会自动写回 .exe、.bat、.ps1 等文件包，请确认来源可信，避免误粘贴运行。"
-          : "如 .exe、.bat、.ps1，确认来源可信后再开启自动写回，避免误粘贴运行。";
+          ? "当前会自动写回 .exe、.bat、.ps1 等文件包，请确认来源可信。"
+          : "如 .exe、.bat、.ps1，不放入剪贴板。";
       }
     }
 
@@ -297,27 +312,75 @@ export async function mountSettings(app: HTMLElement): Promise<void> {
   function patchRuntime(state: StoreState): void {
     if (!shell) return;
     const foot = $(".side-foot", shell);
-    if (!foot) return;
-    const rt = state.runtime;
-    const rtSending = Boolean(rt && rt.sending);
-    // `send-progress` payloads arrive independently of `state-changed`; only an explicit
-    // `visible:false`, a new runtime snapshot with sending=false, or a mode change clears
-    // the transient progress text (never an unrelated store render while sending).
-    const prog = sendProgress && sendProgress.visible ? sendProgress : null;
-    const sending = rtSending || Boolean(prog);
-    foot.classList.toggle("is-sending", sending);
-    const title = $("[data-tray-title]", foot);
-    const detail = $("[data-tray-detail]", foot);
-    if (title) title.textContent = sending ? "正在发送信封…" : "剪贴桥在托盘运行";
-    if (detail) {
-      let d = "即改即存 · 关闭不退出";
-      if (prog && prog.total > 0) {
-        const idx = Math.max(1, Math.min(prog.index, prog.total));
-        d = `正在发送第 ${idx} / ${prog.total} 块 · 请勿再复制`;
-      } else if (sending) {
-        d = "请勿再复制，稍候即可";
-      }
-      detail.textContent = d;
+    if (foot) {
+      foot.classList.remove("is-sending");
+      const title = $("[data-tray-title]", foot);
+      const detail = $("[data-tray-detail]", foot);
+      if (title) title.textContent = "在托盘运行";
+      if (detail) detail.textContent = "即改即存";
+    }
+    renderRecent(state.runtime?.recent ?? []);
+  }
+
+  function recentRowHtml(r: RecentEntry): string {
+    let iconClass = "recent-ico";
+    let iconName: IconName = "i-file";
+    let badgeClass = "badge badge-success";
+    let badgeText = "已写回";
+    let metaClass = "recent-meta";
+    let meta = `${formatSize(r.sizeBytes)} · ${formatAge(r.ageSeconds)}`;
+    let action = "";
+    const name = escapeHtml(r.name);
+    if (r.status === "blocked") {
+      iconClass += " recent-ico--warning";
+      iconName = "i-shield";
+      badgeClass = "badge badge-warning";
+      badgeText = "仅保存";
+      metaClass += " recent-meta--warning";
+      meta = `${formatSize(r.sizeBytes)} · 含可执行文件，未写回`;
+      action = `<button class="recent-action" type="button" data-action="recent-open" data-id="${escapeHtml(r.id)}" data-testid="recent-open" aria-label="打开「${name}」所在位置">${icon("i-folder")}打开位置</button>`;
+    } else if (r.status === "missing") {
+      iconClass += " recent-ico--warning";
+      iconName = "i-alert";
+      badgeClass = "badge badge-warning";
+      badgeText = `缺 ${r.missingCount} 块`;
+      metaClass += " recent-meta--warning";
+      meta = `已收到 ${r.received}/${r.total} · 请让发送方重发`;
+    } else if (r.status === "saved") {
+      iconName = "i-file";
+      badgeClass = "badge";
+      badgeText = "已保存";
+      meta = `${formatSize(r.sizeBytes)} · 未写回，可再次粘贴`;
+      action = `<button class="recent-action" type="button" data-action="recent-paste" data-id="${escapeHtml(r.id)}" data-testid="recent-paste" aria-label="再次粘贴「${name}」">${icon("i-copy")}再次粘贴</button>`;
+    } else {
+      iconName = "i-check";
+      action = `<button class="recent-action" type="button" data-action="recent-paste" data-id="${escapeHtml(r.id)}" data-testid="recent-paste" aria-label="再次粘贴「${name}」">${icon("i-copy")}再次粘贴</button>`;
+    }
+    return `<li class="recent-row" data-testid="recent-row" data-status="${r.status}">
+      <span class="${iconClass}" aria-hidden="true">${icon(iconName)}</span>
+      <div class="recent-copy">
+        <div class="recent-title"><strong>${name}</strong><span class="${badgeClass}">${badgeText}</span></div>
+        <div class="${metaClass}">${meta}</div>
+      </div>${action}
+    </li>`;
+  }
+
+  function renderRecent(entries: RecentEntry[]): void {
+    const key = JSON.stringify(entries);
+    if (key === lastRecentKey) return;
+    lastRecentKey = key;
+    recentEntries = entries;
+    recentSyncedAt = Date.now();
+    paintRecent(entries);
+  }
+
+  function paintRecent(entries: RecentEntry[]): void {
+    const list = shell?.querySelector<HTMLElement>("[data-recent-list]");
+    if (!list) return;
+    if (entries.length === 0) {
+      list.innerHTML = `<li class="recent-empty" data-recent-empty>还没有收到内容</li>`;
+    } else {
+      list.innerHTML = entries.slice(0, 30).map(recentRowHtml).join("");
     }
   }
 
@@ -348,10 +411,6 @@ export async function mountSettings(app: HTMLElement): Promise<void> {
     const key = `${stateAttr}:${state.saveSeq}:${state.status === "error" ? state.error?.code ?? "" : ""}`;
     if ((pill.dataset.key ?? "") === key) return;
     pill.dataset.key = key;
-    if (savedFadeTimer !== undefined) {
-      window.clearTimeout(savedFadeTimer);
-      savedFadeTimer = undefined;
-    }
     pill.dataset.state = stateAttr;
     const textEl = $("[data-save-text]", pill);
     if (textEl) textEl.textContent = text;
@@ -361,19 +420,34 @@ export async function mountSettings(app: HTMLElement): Promise<void> {
     if (retryBtn) retryBtn.hidden = stateAttr !== "error";
     pill.title = title;
     pill.classList.remove("is-hidden");
-    if (stateAttr === "idle") {
-      pill.classList.add("is-hidden");
-    } else if (stateAttr === "saved") {
-      // 「已保存」stays for 1.5 s, then fades out (the pill keeps its layout space).
-      savedFadeTimer = window.setTimeout(() => {
-        if (pill.dataset.key === key) pill.classList.add("is-hidden");
-      }, 1500);
-    }
   }
 
   function render(state: StoreState, _reason: string): void {
-    if (!state.view || !shell) return;
+    if (!state.view) return;
     const view = state.view;
+    if (view.firstRun) {
+      applyPlatform(view.platform);
+      if (app.dataset.screen !== "firstrun") {
+        app.dataset.screen = "firstrun";
+        shell = null;
+        renderedMode = null;
+        app.innerHTML = firstRunHtml();
+        document.title = "ClipboardBridge / 开始使用";
+        void backend.setSettingsTitle(true).catch(() => undefined);
+      }
+      return;
+    }
+    if (app.dataset.screen !== "settings" || !shell) {
+      app.dataset.screen = "settings";
+      app.innerHTML = appShellHtml();
+      shell = $('[data-testid="settings-shell"]', app) ?? $(".win-shell", app);
+      if (!shell) throw new Error("设置界面模板加载失败");
+      renderedMode = null;
+      lastRecentKey = "";
+      localNumErrors.clear();
+      bindEvents();
+      void backend.setSettingsTitle(false).catch(() => undefined);
+    }
     ensurePage(state.form.mode, view.platform);
     applyPlatform(view.platform);
     updateHead(state.form.mode, view.platform);
@@ -389,8 +463,6 @@ export async function mountSettings(app: HTMLElement): Promise<void> {
 
   function handleSendProgress(p: SendProgressEvent): void {
     sendProgress = p && p.visible ? p : null;
-    const st = store.getState();
-    if (st.view && shell) patchRuntime(st);
   }
 
   async function handleOpenDir(btn: HTMLButtonElement): Promise<void> {
@@ -594,10 +666,6 @@ export async function mountSettings(app: HTMLElement): Promise<void> {
           const r = parseRetention(t.value);
           if (r !== null) store.setField("receiveRetentionDays", r);
           else patchControls(store.getState());
-        } else if (key === "imageEncoding") {
-          const v = t.value as ImageEncoding;
-          if (v === "auto" || v === "png" || v === "jpeg") store.setField("imageEncoding", v);
-          else patchControls(store.getState());
         }
       }
     });
@@ -693,13 +761,77 @@ export async function mountSettings(app: HTMLElement): Promise<void> {
           if (actionEl instanceof HTMLButtonElement) void handleOpenNotify(actionEl);
           return;
         }
+        if (action === "recent-paste") {
+          const id = actionEl.dataset.id;
+          if (id && actionEl instanceof HTMLButtonElement && !actionEl.disabled) {
+            actionEl.disabled = true;
+            void backend.pasteReceived(id).catch(() => false).finally(() => {
+              actionEl.disabled = false;
+            });
+          }
+          return;
+        }
+        if (action === "recent-open") {
+          const id = actionEl.dataset.id;
+          if (id && actionEl instanceof HTMLButtonElement && !actionEl.disabled) {
+            actionEl.disabled = true;
+            void backend.openReceived(id).catch(() => undefined).finally(() => {
+              actionEl.disabled = false;
+            });
+          }
+          return;
+        }
       }
-      const modeCard = t.closest<HTMLButtonElement>(".mode-card[data-mode]");
-      if (modeCard) {
-        const mode = modeCard.dataset.mode;
+      const option = t.closest<HTMLButtonElement>(".direction-option[data-mode]");
+      if (option) {
+        const mode = option.dataset.mode;
+        const picker = option.closest<HTMLDetailsElement>("[data-direction-picker]");
+        if (picker) picker.open = false;
         if (mode === "sender" || mode === "receiver") store.setField("mode", mode);
       }
     });
+  }
+
+  app.addEventListener("click", (ev) => {
+    const t = ev.target as HTMLElement | null;
+    const choice = t?.closest<HTMLButtonElement>("[data-firstrun-mode]");
+    if (!choice || firstRunBusy) return;
+    const mode = choice.dataset.firstrunMode;
+    if (mode !== "sender" && mode !== "receiver") return;
+    firstRunBusy = true;
+    for (const btn of Array.from(app.querySelectorAll<HTMLButtonElement>("[data-firstrun-mode]"))) btn.disabled = true;
+    choice.setAttribute("aria-busy", "true");
+    void backend.completeFirstRun(mode).catch((err) => {
+      const errorEl = app.querySelector<HTMLElement>("[data-firstrun-error]");
+      if (errorEl) {
+        errorEl.textContent = `没能保存选择：${errorMessage(err)}。请再试一次。`;
+        errorEl.hidden = false;
+      }
+      for (const btn of Array.from(app.querySelectorAll<HTMLButtonElement>("[data-firstrun-mode]"))) btn.disabled = false;
+      choice.removeAttribute("aria-busy");
+    }).finally(() => {
+      firstRunBusy = false;
+    });
+  });
+
+  async function handleSettingsFocus(focus: string): Promise<void> {
+    if (!focus) return;
+    if (focus === "maxAutoPackMegabytes") {
+      if (store.getState().form.mode !== "sender") store.setField("mode", "sender");
+      window.setTimeout(() => {
+        const input = shell?.querySelector<HTMLInputElement>("#send-max-mb");
+        input?.focus();
+        input?.select();
+      }, 80);
+      return;
+    }
+    window.setTimeout(() => {
+      const picker = shell?.querySelector<HTMLDetailsElement>("[data-direction-picker]");
+      if (picker) {
+        picker.open = true;
+        picker.querySelector<HTMLButtonElement>(`[data-mode="${focus === "sender" ? "sender" : "receiver"}"]`)?.focus();
+      }
+    }, 60);
   }
 
   // ------------------------------------------------------------------ boot
@@ -715,17 +847,6 @@ export async function mountSettings(app: HTMLElement): Promise<void> {
     }
   }
 
-  function mountShell(): void {
-    app.innerHTML = appShellHtml();
-    shell = $('[data-testid="settings-shell"]', app) ?? $(".win-shell", app);
-    if (!shell) throw new Error("设置界面模板加载失败");
-    renderedMode = null;
-    localNumErrors.clear();
-    bindEvents();
-    store.subscribe((state, reason) => render(state, reason));
-    render(store.getState(), "mount");
-  }
-
   async function boot(): Promise<void> {
     app.innerHTML = `<div class="boot" role="status" aria-live="polite" data-testid="boot-loading"><strong>剪贴桥</strong><p>正在载入设置…</p></div>`;
     try {
@@ -734,11 +855,31 @@ export async function mountSettings(app: HTMLElement): Promise<void> {
       showBootError(errorMessage(err));
       return;
     }
-    mountShell();
+    if (!storeSubscribed) {
+      store.subscribe((state, reason) => render(state, reason));
+      storeSubscribed = true;
+    }
+    app.dataset.screen = "";
+    render(store.getState(), "mount");
     backend.emitReady("settings");
   }
 
   // Listeners first (store buffers events that arrive before init resolves).
+  document.addEventListener("click", (ev) => {
+    const target = ev.target as Element | null;
+    if (target?.closest("[data-direction-picker]")) return;
+    const picker = shell?.querySelector<HTMLDetailsElement>("[data-direction-picker]");
+    if (picker?.open) picker.open = false;
+  });
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape") return;
+    const picker = shell?.querySelector<HTMLDetailsElement>("[data-direction-picker]");
+    if (picker?.open) {
+      picker.open = false;
+      picker.querySelector<HTMLElement>("summary")?.focus();
+    }
+  });
+
   const subscribed = await Promise.allSettled([
     backend.onSettings((v) => store.handleSettingsEvent(v)),
     backend.onState((v) => {
@@ -746,6 +887,7 @@ export async function mountSettings(app: HTMLElement): Promise<void> {
       store.handleRuntimeState(v);
     }),
     backend.onSendProgress((p) => handleSendProgress(p)),
+    backend.onSettingsFocus((focus) => void handleSettingsFocus(focus)),
   ]);
   for (const r of subscribed) {
     if (r.status === "rejected") console.warn("[clipboard-tool] failed to subscribe to backend event", r.reason);
@@ -763,6 +905,14 @@ export async function mountSettings(app: HTMLElement): Promise<void> {
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") softSync();
   });
+
+  // Relative ages ("刚刚", "2 分钟前") keep moving while the window stays open.
+  window.setInterval(() => {
+    if (document.hidden || recentEntries.length === 0) return;
+    const extra = Math.floor((Date.now() - recentSyncedAt) / 1000);
+    if (extra <= 0) return;
+    paintRecent(recentEntries.map((row) => ({ ...row, ageSeconds: row.ageSeconds + extra })));
+  }, 15000);
 
   await boot();
 }

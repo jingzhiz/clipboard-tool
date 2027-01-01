@@ -33,11 +33,19 @@ export interface Backend {
   openNotificationSettings(): Promise<void>;
   dismissProgress(): Promise<void>;
   dismissToast(token: number): Promise<void>;
+  stopSending(): Promise<boolean>;
+  pasteReceived(id: string): Promise<boolean>;
+  completeFirstRun(mode: "sender" | "receiver"): Promise<void>;
+  openSettings(focus?: string): Promise<void>;
+  openReceived(id?: string): Promise<void>;
+  resizeToast(height: number): Promise<void>;
+  setSettingsTitle(firstRun: boolean): Promise<void>;
   onSettings(cb: (v: SettingsView) => void): Promise<() => void>;
   onState(cb: (v: RuntimeView) => void): Promise<() => void>;
   onSendProgress(cb: (p: SendProgressEvent) => void): Promise<() => void>;
   onReceiveProgress(cb: (p: ReceiveProgressEvent) => void): Promise<() => void>;
   onToast(cb: (t: ToastEvent) => void): Promise<() => void>;
+  onSettingsFocus(cb: (focus: string) => void): Promise<() => void>;
   /** Tells the Rust shell the listeners are attached (it republishes the latest toast/progress). */
   emitReady(kind: WindowKind): void;
 }
@@ -71,11 +79,34 @@ function createTauriBackend(): Backend {
     async dismissToast(token) {
       ensureOk(await invoke<unknown>("dismiss_toast", { token }));
     },
+    async stopSending() {
+      return invoke<boolean>("stop_sending");
+    },
+    async pasteReceived(id) {
+      return invoke<boolean>("paste_received", { id });
+    },
+    async completeFirstRun(mode) {
+      ensureOk(await invoke<unknown>("complete_first_run", { mode }));
+    },
+    async openSettings(focus) {
+      ensureOk(await invoke<unknown>("open_settings", { focus: focus ?? null }));
+    },
+    async openReceived(id) {
+      ensureOk(await invoke<unknown>("open_received", { id: id ?? null }));
+    },
+    async resizeToast(height) {
+      ensureOk(await invoke<unknown>("resize_toast", { height }));
+    },
+    async setSettingsTitle(firstRun) {
+      ensureOk(await invoke<unknown>("set_settings_title", { firstRun }));
+    },
     onSettings: (cb) => listen<SettingsView>("settings", (e) => cb(e.payload)),
     onState: (cb) => listen<RuntimeView>("state-changed", (e) => cb(e.payload)),
     onSendProgress: (cb) => listen<SendProgressEvent>("send-progress", (e) => cb(e.payload)),
     onReceiveProgress: (cb) => listen<ReceiveProgressEvent>("receive-progress", (e) => cb(e.payload)),
     onToast: (cb) => listen<ToastEvent>("toast", (e) => cb(e.payload)),
+    onSettingsFocus: (cb) =>
+      listen<{ focus?: string }>("settings-focus", (e) => cb(e.payload.focus ?? "")),
     emitReady(kind) {
       void emit("frontend-ready", { window: kind }).catch((err) => {
         console.warn("[clipboard-tool] frontend-ready emit failed", err);

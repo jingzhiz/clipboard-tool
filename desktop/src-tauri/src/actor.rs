@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use clip_core::{
     AppSettings, ClipboardContent, ClipboardPlatform, Clock, EngineEvent, EventSink, ReadFlags,
     ReceiveProgress, ReceiverEngine, SendProgress, SenderEngine, SettingsHandle, SettingsStore,
-    SharedSettings, SystemClock, ToastLevel,
+    SharedSettings, SystemClock, ToastLevel, ToastSpec,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -30,9 +30,7 @@ const TICK_INTERVAL: Duration = Duration::from_millis(50);
 const LOOP_WAIT: Duration = Duration::from_millis(25);
 #[cfg(target_os = "macos")]
 const MAC_POLL_INTERVAL: Duration = Duration::from_millis(300);
-const TOAST_DEFAULT_MS: u32 = 5_000;
 const TOAST_MAX_MS: u32 = 60_000;
-const TOAST_TEXT_MAX_CHARS: usize = 600;
 const MODE_HINT_MS: u32 = 3_000;
 const SHUTDOWN_WAIT: Duration = Duration::from_millis(3_000);
 
@@ -48,8 +46,16 @@ pub enum ActorMsg {
         base_revision: u64,
         reply: Reply<SaveOutcome>,
     },
-    SetMode(String),
     PasteLatest,
+    PasteReceived {
+        id: String,
+        reply: Reply<bool>,
+    },
+    StopSending(Reply<bool>),
+    CompleteFirstRun {
+        mode: String,
+        reply: Reply<()>,
+    },
     ResendLast,
     DismissProgress(Reply<()>),
     DismissToast {
@@ -161,21 +167,29 @@ pub fn spawn_actor(
     settings: AppSettings,
     bundle: PlatformBundle,
     show_startup_hint: bool,
+    first_run: bool,
 ) -> JoinHandle<()> {
     thread::Builder::new()
         .name("clip-actor".to_string())
-        .spawn(
-            move || match Actor::new(app, tx, store, settings, bundle, show_startup_hint) {
+        .spawn(move || {
+            match Actor::new(
+                app,
+                tx,
+                store,
+                settings,
+                bundle,
+                show_startup_hint,
+                first_run,
+            ) {
                 Ok(actor) => actor.run(rx),
                 Err(e) => logging::error("actor", &format!("actor init failed: {e}")),
-            },
-        )
+            }
+        })
         .expect("failed to spawn clip-actor thread")
 }
 
 struct Actor {
     app: AppHandle,
-    tx: Sender<ActorMsg>,
     platform: Arc<dyn ClipboardPlatform>,
     #[cfg(windows)]
     windows_clipboard: clip_platform_windows::WindowsClipboard,
@@ -201,6 +215,7 @@ struct Actor {
     progress_dismissed_id: Option<String>,
     send_progress: Option<SendProgress>,
     startup_hint_pending: bool,
+    first_run: bool,
 }
 
 impl Actor {
@@ -211,6 +226,7 @@ impl Actor {
         settings: AppSettings,
         bundle: PlatformBundle,
         show_startup_hint: bool,
+        first_run: bool,
     ) -> Result<Self, String> {
         let notification_status: String = if cfg!(target_os = "macos") {
             // TODO(mac): UNUserNotificationCenter authorization status is not wired in this
@@ -274,7 +290,6 @@ impl Actor {
 
         let mut actor = Self {
             app,
-            tx,
             platform: bundle.platform,
             #[cfg(windows)]
             windows_clipboard: bundle.windows_clipboard,
@@ -300,9 +315,14 @@ impl Actor {
             progress_dismissed_id: None,
             send_progress: None,
             startup_hint_pending: show_startup_hint,
+            first_run,
         };
         actor.refresh_tray();
         actor.emit_settings_and_state();
+        if actor.first_run {
+            windows::show_settings(&actor.app);
+            windows::set_settings_title(&actor.app, true);
+        }
         Ok(actor)
     }
 
@@ -381,11 +401,28 @@ impl Actor {
                 let outcome = self.save_from_json(settings, base_revision);
                 let _ = reply.send(Ok(outcome));
             }
-            ActorMsg::SetMode(mode) => self.set_mode(mode),
             ActorMsg::PasteLatest => {
                 let ok = self.receiver.paste_latest();
                 logging::info("actor", &format!("paste latest requested: ok={ok}"));
                 self.refresh_tray();
+            }
+            ActorMsg::PasteReceived { id, reply } => {
+                let ok = self.receiver.paste_received(&id);
+                logging::info("actor", &format!("paste received id={id}: ok={ok}"));
+                self.refresh_tray();
+                let _ = reply.send(Ok(ok));
+            }
+            ActorMsg::StopSending(reply) => {
+                let stopped = self.sender.stop_sending();
+                logging::info(
+                    "actor",
+                    &format!("stop sending requested: stopped={stopped}"),
+                );
+                self.refresh_tray();
+                let _ = reply.send(Ok(stopped));
+            }
+            ActorMsg::CompleteFirstRun { mode, reply } => {
+                let _ = reply.send(self.complete_first_run(mode));
             }
             ActorMsg::ResendLast => {
                 let ok = self.sender.resend_last();
@@ -423,7 +460,9 @@ impl Actor {
         }
         // An external change is pending: tell the sender immediately (it may cancel chunked
         // sending); the actual read happens ~50 ms later to debounce clipboard bursts.
-        self.sender.notify_external_change();
+        if self.sender.notify_external_change() {
+            self.dismiss_sender_work_toast();
+        }
         self.pending_read_at = Some(Instant::now() + READ_DELAY);
         logging::debug(
             "actor",
@@ -490,7 +529,9 @@ impl Actor {
         if self.is_own_sequence(seq) {
             return;
         }
-        self.sender.notify_external_change();
+        if self.sender.notify_external_change() {
+            self.dismiss_sender_work_toast();
+        }
         self.pending_read_at = Some(Instant::now() + READ_DELAY);
         logging::debug(
             "actor",
@@ -525,28 +566,6 @@ impl Actor {
                 "invalid_settings",
                 format!("设置格式无效：{e}"),
             ),
-        }
-    }
-
-    fn set_mode(&mut self, mode: String) {
-        if self.settings.mode == mode {
-            return;
-        }
-        let mut next = self.settings.clone();
-        next.mode = mode;
-        let revision = self.revision;
-        let outcome = self.apply_settings(next, revision);
-        if !outcome.ok {
-            let message = outcome
-                .error
-                .as_ref()
-                .map(|e| e.message.clone())
-                .unwrap_or_else(|| "保存失败".to_string());
-            let _ = self.tx.send(ActorMsg::EngineEvent(EngineEvent::Toast {
-                level: ToastLevel::Error,
-                text: format!("切换模式失败：{message}"),
-                duration_ms: 5_000,
-            }));
         }
     }
 
@@ -608,6 +627,7 @@ impl Actor {
                     || old.text_only_clipboard_write != self.settings.text_only_clipboard_write;
                 if send_affected {
                     self.sender.cancel();
+                    self.dismiss_sender_work_toast();
                     self.clear_send_ui();
                 }
                 if mode_changed {
@@ -626,9 +646,6 @@ impl Actor {
                 );
                 self.refresh_tray();
                 self.emit_settings_and_state();
-                if mode_changed {
-                    self.show_mode_switch_hint();
-                }
                 SaveOutcome::ok(self.settings_view())
             }
             Err(e) => {
@@ -658,6 +675,29 @@ impl Actor {
             .autolaunch()
             .is_enabled()
             .unwrap_or(self.autostart_effective)
+    }
+
+    fn complete_first_run(&mut self, mode: String) -> Result<(), String> {
+        if mode != clip_core::MODE_SENDER && mode != clip_core::MODE_RECEIVER {
+            return Err("invalid_mode".into());
+        }
+        let mut next = self.settings.clone();
+        next.mode = mode.clone();
+        let revision = self.revision;
+        let outcome = self.apply_settings(next, revision);
+        if !outcome.ok {
+            return Err(outcome
+                .error
+                .map(|e| e.message)
+                .unwrap_or_else(|| "保存失败".into()));
+        }
+        if self.first_run {
+            self.first_run = false;
+            self.emit_settings_and_state();
+        }
+        windows::set_settings_title(&self.app, false);
+        logging::info("onboarding", &format!("completed with mode={mode}"));
+        Ok(())
     }
 
     // ------------------------------------------------------------------ UI state
@@ -692,14 +732,28 @@ impl Actor {
         }
     }
 
+    /// The engine dropped an in-flight preparation/progress without a replacement toast.
+    /// Dismiss the stale loading/progress surface, while leaving any result toast untouched.
+    fn dismiss_sender_work_toast(&mut self) {
+        let token = self
+            .toast_payload
+            .as_ref()
+            .filter(|p| p.kind == "sender" && (p.variant == "loading" || p.variant == "progress"))
+            .map(|p| p.token);
+        if let Some(token) = token {
+            self.dismiss_toast(token);
+        }
+    }
+
     fn on_frontend_ready(&mut self, window: &str) {
         match window {
             "toast" => {
                 let startup_hint = std::mem::take(&mut self.startup_hint_pending);
-                let live = self
-                    .toast_deadline
-                    .map(|deadline| Instant::now() < deadline)
-                    .unwrap_or(false);
+                let live = self.toast_payload.is_some()
+                    && self
+                        .toast_deadline
+                        .map(|deadline| Instant::now() < deadline)
+                        .unwrap_or(true);
                 if live {
                     if let Some(payload) = self.toast_payload.clone() {
                         windows::show_toast(&self.app);
@@ -709,8 +763,8 @@ impl Actor {
                     // The toast webview is ready now; show the startup hint after listeners are
                     // attached so it cannot be lost during startup. A real live toast (for
                     // example from the first clipboard read) takes priority over the hint.
-                    let text = startup_hint_text(&self.settings);
-                    self.show_toast(ToastLevel::Info, text, MODE_HINT_MS);
+                    let spec = startup_hint_spec(&self.settings);
+                    self.show_toast(spec);
                 }
             }
             "progress" => {
@@ -730,11 +784,7 @@ impl Actor {
 
     fn on_engine_event(&mut self, event: EngineEvent) {
         match event {
-            EngineEvent::Toast {
-                level,
-                text,
-                duration_ms,
-            } => self.show_toast(level, text, duration_ms),
+            EngineEvent::Toast(spec) => self.show_toast(spec),
             EngineEvent::SendProgress(progress) => match progress {
                 Some(progress) => {
                     self.send_progress = Some(progress.clone());
@@ -784,34 +834,56 @@ impl Actor {
         }
     }
 
-    fn show_toast(&mut self, level: ToastLevel, text: String, duration_ms: u32) {
-        self.toast_token = self.toast_token.wrapping_add(1);
-        let token = self.toast_token;
-        let duration = if duration_ms == 0 {
-            TOAST_DEFAULT_MS
+    fn show_toast(&mut self, spec: ToastSpec) {
+        let reuse = spec.update
+            && self
+                .toast_payload
+                .as_ref()
+                .map(|p| p.kind == spec.kind)
+                .unwrap_or(false);
+        let token = if reuse {
+            self.toast_payload.as_ref().map(|p| p.token).unwrap_or(0)
         } else {
-            duration_ms.clamp(500, TOAST_MAX_MS)
+            self.toast_token = self.toast_token.wrapping_add(1);
+            self.toast_token
         };
+        let duration = if spec.duration_ms == 0 {
+            0
+        } else {
+            spec.duration_ms.clamp(500, TOAST_MAX_MS)
+        };
+        let clip = |s: String, max: usize| clip_text(&s, max);
+        let variant_label = spec.variant.clone();
         let payload = ToastEvent {
             token,
-            kind: self.settings.mode.clone(),
-            level,
-            text: clip_text(&text, TOAST_TEXT_MAX_CHARS),
+            kind: if spec.kind.is_empty() {
+                self.settings.mode.clone()
+            } else {
+                spec.kind
+            },
+            level: spec.level,
+            variant: spec.variant,
+            title: clip(spec.title, 120),
+            body: clip(spec.body, 320),
+            note: clip(spec.note, 240),
+            index: spec.index,
+            total: spec.total,
+            action: spec.action,
             duration_ms: duration,
+            update: reuse,
         };
         self.toast_payload = Some(payload.clone());
-        self.toast_deadline = Some(Instant::now() + Duration::from_millis(duration as u64));
+        self.toast_deadline = if duration == 0 {
+            None
+        } else {
+            Some(Instant::now() + Duration::from_millis(duration as u64))
+        };
         windows::show_toast(&self.app);
         self.emit("toast", payload);
         logging::info(
             "toast",
-            &format!("toast shown token={token} level={level:?} duration_ms={duration}"),
+            &format!("toast shown token={token} variant={variant_label} duration_ms={duration} update={reuse}"),
         );
-    }
-
-    fn show_mode_switch_hint(&mut self) {
-        let text = mode_switch_hint_text(&self.settings);
-        self.show_toast(ToastLevel::Info, text, MODE_HINT_MS);
     }
 
     fn refresh_tray(&mut self) {
@@ -842,6 +914,7 @@ impl Actor {
             &self.settings,
             self.autostart_effective,
             &self.notification_status,
+            self.first_run,
         )
     }
 
@@ -853,6 +926,8 @@ impl Actor {
             autostart_effective: self.autostart_effective,
             notification_status: self.notification_status.clone(),
             revision: self.revision,
+            preparing: self.sender.is_preparing(),
+            recent: self.receiver.recent_entries(),
         }
     }
 
@@ -885,63 +960,28 @@ fn clip_text(text: &str, max_chars: usize) -> String {
     out
 }
 
-/// Keyboard-paste wording for the current platform's toast hint.
-fn paste_shortcut() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "⌘V"
-    } else {
-        "Ctrl+V"
-    }
-}
-
-/// How to find and open the resident entry from the startup hint.
-fn tray_hint() -> &'static str {
-    if cfg!(target_os = "macos") {
-        "点菜单栏图标，在菜单中选择“设置…”"
-    } else {
-        "托盘图标藏在 ^ 里，双击可打开设置"
-    }
-}
-
-/// Short sentence describing what the current mode does. When both automatic packing switches
-/// are off, a sender must not claim that copying will automatically pack anything.
-fn mode_capability_text(settings: &AppSettings) -> String {
-    if settings.mode == clip_core::MODE_SENDER {
-        match (settings.auto_pack_files, settings.auto_pack_images) {
-            (true, true) => "复制文件/图片会自动打包成信封".to_string(),
-            (true, false) => "复制文件/文件夹会自动打包成信封".to_string(),
-            (false, true) => "复制图片/截图会自动打包成信封".to_string(),
-            (false, false) => "自动打包已关闭，可在设置中开启".to_string(),
+/// Initial toast after a user-initiated launch (never for `--startup`).
+/// UX V3: title + short body only — no branding, end names, or inner/outer-net meta.
+fn startup_hint_spec(settings: &AppSettings) -> ToastSpec {
+    let sender = settings.mode == clip_core::MODE_SENDER;
+    ToastSpec {
+        kind: if sender { "sender" } else { "receiver" }.into(),
+        level: ToastLevel::Info,
+        variant: "info".into(),
+        title: "已准备好在后台运行".into(),
+        body: if sender {
+            "复制文件或图片后照常粘贴，后台会准备跨网内容。"
+        } else {
+            "收到内容并拼回后，会自动放进剪贴板。"
         }
-    } else {
-        format!("收到信封后写回剪贴板，{} 粘贴", paste_shortcut())
+        .into(),
+        note: String::new(),
+        index: None,
+        total: None,
+        action: None,
+        duration_ms: MODE_HINT_MS,
+        update: false,
     }
-}
-
-/// Initial toast text after a user-initiated launch (never for `--startup`). The first segment
-/// becomes the toast title; the rest is rendered as the body.
-fn startup_hint_text(settings: &AppSettings) -> String {
-    let mode_label = if settings.mode == clip_core::MODE_SENDER {
-        "发送端（外网）"
-    } else {
-        "接收端（内网）"
-    };
-    format!(
-        "剪贴桥已启动 · 正在后台运行｜{}：{}｜{}",
-        mode_label,
-        mode_capability_text(settings),
-        tray_hint()
-    )
-}
-
-/// Toast text after the user switches mode from the tray or settings window.
-fn mode_switch_hint_text(settings: &AppSettings) -> String {
-    let label = if settings.mode == clip_core::MODE_SENDER {
-        "已切换到发送端（外网）"
-    } else {
-        "已切换到接收端（内网）"
-    };
-    format!("{}｜{}", label, mode_capability_text(settings))
 }
 
 #[cfg(test)]
@@ -957,44 +997,17 @@ mod tests {
     }
 
     #[test]
-    fn startup_hint_matches_mode_and_enabled_pack_types() {
+    fn startup_hint_is_mode_coloured_without_legacy_meta() {
         let mut settings = AppSettings::default();
-        let receiver = startup_hint_text(&settings);
-        assert!(receiver.starts_with("剪贴桥已启动 · 正在后台运行｜"));
-        assert!(receiver.contains("接收端（内网）"));
-        assert!(receiver.contains(paste_shortcut()));
-        assert!(receiver.contains(tray_hint()));
+        let receiver = startup_hint_spec(&settings);
+        assert_eq!(receiver.kind, "receiver");
+        assert_eq!(receiver.title, "已准备好在后台运行");
+        assert!(!receiver.body.contains("剪贴桥"));
+        assert!(!receiver.body.contains("内网"));
 
         settings.mode = clip_core::MODE_SENDER.to_string();
-        assert!(startup_hint_text(&settings).contains("复制文件/图片会自动打包"));
-
-        settings.auto_pack_images = false;
-        let files_only = startup_hint_text(&settings);
-        assert!(files_only.contains("复制文件/文件夹会自动打包"));
-        assert!(!files_only.contains("图片"));
-
-        settings.auto_pack_files = false;
-        settings.auto_pack_images = true;
-        let images_only = startup_hint_text(&settings);
-        assert!(images_only.contains("复制图片/截图会自动打包"));
-        assert!(!images_only.contains("文件"));
-
-        settings.auto_pack_images = false;
-        let disabled = startup_hint_text(&settings);
-        assert!(disabled.contains("自动打包已关闭"));
-        assert!(!disabled.contains("自动打包成信封"));
-    }
-
-    #[test]
-    fn mode_switch_hint_names_the_new_mode_and_action() {
-        let mut settings = AppSettings::default();
-        let receiver = mode_switch_hint_text(&settings);
-        assert!(receiver.starts_with("已切换到接收端（内网）｜"));
-        assert!(receiver.contains(paste_shortcut()));
-
-        settings.mode = clip_core::MODE_SENDER.to_string();
-        let sender = mode_switch_hint_text(&settings);
-        assert!(sender.starts_with("已切换到发送端（外网）｜"));
-        assert!(sender.contains("复制文件/图片会自动打包"));
+        let sender = startup_hint_spec(&settings);
+        assert_eq!(sender.kind, "sender");
+        assert!(sender.body.contains("后台会准备跨网内容"));
     }
 }

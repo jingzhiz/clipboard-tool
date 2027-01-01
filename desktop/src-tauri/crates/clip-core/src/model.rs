@@ -213,13 +213,56 @@ pub struct CompletedSummary {
     pub restored: bool,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ToastAction {
+    /// `stop-sending` | `open-settings` | `open-position` | `paste-received`
+    pub action: String,
+    pub label: String,
+    pub target: String,
+}
+
+/// UX V3 structured toast. It contains no branding or end-name meta: the window itself
+/// carries the sender/receiver colour. `update` asks the actor to reuse the current token so
+/// "preparing → prepared / stopped" happens in place without a close-and-reopen flicker.
+#[derive(Clone, Debug)]
+pub struct ToastSpec {
+    pub kind: String,
+    pub level: ToastLevel,
+    /// info | loading | prepared | progress | stopped | warning | success
+    pub variant: String,
+    pub title: String,
+    pub body: String,
+    pub note: String,
+    pub index: Option<u32>,
+    pub total: Option<u32>,
+    pub action: Option<ToastAction>,
+    pub duration_ms: u32,
+    pub update: bool,
+}
+
+impl ToastSpec {
+    /// A plain informational toast for the receiver (blue) window.
+    pub fn info(title: impl Into<String>, body: impl Into<String>, duration_ms: u32) -> Self {
+        Self {
+            kind: "receiver".into(),
+            level: ToastLevel::Info,
+            variant: "info".into(),
+            title: title.into(),
+            body: body.into(),
+            note: String::new(),
+            index: None,
+            total: None,
+            action: None,
+            duration_ms,
+            update: false,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum EngineEvent {
-    Toast {
-        level: ToastLevel,
-        text: String,
-        duration_ms: u32,
-    },
+    Toast(ToastSpec),
     /// None = 清空托盘状态
     SendProgress(Option<SendProgress>),
     /// None = 收起进度窗

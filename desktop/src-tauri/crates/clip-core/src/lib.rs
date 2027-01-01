@@ -49,7 +49,7 @@ pub use paths::{
     log_path, log_path_in, logs_dir, logs_dir_in, received_dir, received_dir_in, settings_path,
     settings_path_in, DATA_DIR_ENV,
 };
-pub use receiver::{CompletedTransfer, ReceiverEngine};
+pub use receiver::{CompletedTransfer, ReceiverEngine, RecentEntry};
 pub use sender::SenderEngine;
 pub use settings::{
     normalize_retention_days, parse_settings_bytes, AppSettings, SettingsError, SettingsLoad,

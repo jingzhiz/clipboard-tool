@@ -1,7 +1,8 @@
 //! Window creation, show/hide and overlay positioning (all windows are created from Rust).
 
 use tauri::{
-    AppHandle, Manager, PhysicalPosition, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    AppHandle, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindow,
+    WebviewWindowBuilder,
 };
 
 pub const SETTINGS: &str = "settings";
@@ -40,7 +41,7 @@ pub fn create_all(app: &AppHandle) -> Result<(), String> {
 
 fn create_settings(app: &AppHandle) -> Result<(), String> {
     WebviewWindowBuilder::new(app, SETTINGS, app_url(SETTINGS))
-        .title("剪贴桥")
+        .title("ClipboardBridge / 设置")
         .inner_size(SETTINGS_WIDTH, SETTINGS_HEIGHT)
         .min_inner_size(SETTINGS_MIN_WIDTH, SETTINGS_MIN_HEIGHT)
         .resizable(true)
@@ -54,7 +55,7 @@ fn create_settings(app: &AppHandle) -> Result<(), String> {
 
 fn create_progress(app: &AppHandle) -> Result<(), String> {
     WebviewWindowBuilder::new(app, PROGRESS, app_url(PROGRESS))
-        .title("剪贴桥 · 接收进度")
+        .title("ClipboardBridge · 接收进度")
         .inner_size(PROGRESS_WIDTH, PROGRESS_HEIGHT)
         .decorations(false)
         .always_on_top(true)
@@ -76,13 +77,13 @@ fn create_progress(app: &AppHandle) -> Result<(), String> {
 
 fn create_toast(app: &AppHandle) -> Result<(), String> {
     let win = WebviewWindowBuilder::new(app, TOAST, app_url(TOAST))
-        .title("剪贴桥 · 通知")
+        .title("ClipboardBridge")
         .inner_size(TOAST_WIDTH, TOAST_HEIGHT)
         .decorations(false)
         .always_on_top(true)
         .skip_taskbar(true)
         .focused(false)
-        .focusable(false)
+        .focusable(true)
         .transparent(true)
         .resizable(false)
         .maximizable(false)
@@ -93,8 +94,8 @@ fn create_toast(app: &AppHandle) -> Result<(), String> {
         .initialization_script(INIT_TOAST)
         .build()
         .map_err(|e| format!("create toast window: {e}"))?;
-    // Click-through: the toast must never steal clicks from whatever is underneath.
-    if let Err(e) = win.set_ignore_cursor_events(true) {
+    // UX V3 toasts can contain actions ("停止发送", "调整上限", "打开位置").
+    if let Err(e) = win.set_ignore_cursor_events(false) {
         crate::logging::warn(
             "window",
             &format!("set_ignore_cursor_events(toast) failed: {e}"),
@@ -113,10 +114,13 @@ enum OverlaySlot {
 /// (already excludes the taskbar / Dock / menu bar). All arithmetic is in physical pixels.
 fn position_overlay(win: &WebviewWindow, slot: OverlaySlot, stack_above_progress: bool) {
     let scale = win.scale_factor().unwrap_or(1.0);
-    let (logical_w, logical_h) = match slot {
-        OverlaySlot::Progress => (PROGRESS_WIDTH, PROGRESS_HEIGHT),
-        OverlaySlot::Toast => (TOAST_WIDTH, TOAST_HEIGHT),
-    };
+    let (logical_w, logical_h) = win
+        .inner_size()
+        .map(|size| (size.width as f64 / scale, size.height as f64 / scale))
+        .unwrap_or_else(|_| match slot {
+            OverlaySlot::Progress => (PROGRESS_WIDTH, PROGRESS_HEIGHT),
+            OverlaySlot::Toast => (TOAST_WIDTH, TOAST_HEIGHT),
+        });
     let (w, h) = (
         (logical_w * scale).round() as i32,
         (logical_h * scale).round() as i32,
@@ -204,6 +208,34 @@ pub fn show_toast(app: &AppHandle) {
     position_overlay(&win, OverlaySlot::Toast, progress_visible(app));
     if let Err(e) = win.show() {
         crate::logging::warn("window", &format!("show toast failed: {e}"));
+    }
+}
+
+/// Resize and re-anchor the adaptive toast window (content measured by the webview).
+pub fn resize_toast(app: &AppHandle, height: f64) {
+    let Some(win) = app.get_webview_window(TOAST) else {
+        return;
+    };
+    let height = if height.is_finite() {
+        height.clamp(72.0, 520.0)
+    } else {
+        TOAST_HEIGHT
+    };
+    if let Err(e) = win.set_size(LogicalSize::new(TOAST_WIDTH, height)) {
+        crate::logging::warn("window", &format!("resize toast failed: {e}"));
+        return;
+    }
+    position_overlay(&win, OverlaySlot::Toast, progress_visible(app));
+}
+
+pub fn set_settings_title(app: &AppHandle, first_run: bool) {
+    if let Some(win) = app.get_webview_window(SETTINGS) {
+        let title = if first_run {
+            "ClipboardBridge / 开始使用"
+        } else {
+            "ClipboardBridge / 设置"
+        };
+        let _ = win.set_title(title);
     }
 }
 

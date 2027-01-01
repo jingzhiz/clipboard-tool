@@ -1,6 +1,7 @@
 //! Serializable payloads shared by IPC commands and Tauri events (all camelCase on the wire).
 
-use clip_core::{AppSettings, ReceiveProgress, SendProgress, ToastLevel};
+use clip_core::model::{ToastAction, ToastLevel};
+use clip_core::{AppSettings, ReceiveProgress, RecentEntry, SendProgress};
 use serde::Serialize;
 
 /// `SettingsView` returned by `get_settings` and inside `SaveOutcome.view`.
@@ -15,6 +16,7 @@ pub struct SettingsView {
     pub platform: String,
     pub autostart_effective: bool,
     pub notification_status: String,
+    pub first_run: bool,
 }
 
 impl SettingsView {
@@ -23,6 +25,7 @@ impl SettingsView {
         settings: &AppSettings,
         autostart_effective: bool,
         notification_status: &str,
+        first_run: bool,
     ) -> Self {
         Self {
             revision,
@@ -33,6 +36,7 @@ impl SettingsView {
             platform: platform_name().to_string(),
             autostart_effective,
             notification_status: notification_status.to_string(),
+            first_run,
         }
     }
 }
@@ -56,6 +60,8 @@ pub struct RuntimeView {
     pub autostart_effective: bool,
     pub notification_status: String,
     pub revision: u64,
+    pub preparing: bool,
+    pub recent: Vec<RecentEntry>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -94,17 +100,24 @@ impl SaveOutcome {
     }
 }
 
-/// `toast` event payload: `{ token, kind, level, text, durationMs }`.
+/// `toast` event payload (UX V3 structured toast; no end-name/branding meta).
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToastEvent {
     pub token: u64,
-    /// Current mode: `"sender"` | `"receiver"` (drives the "剪贴桥 · 发送端/接收端" meta line).
+    /// `"sender"` (orange) | `"receiver"` (blue).
     pub kind: String,
     pub level: ToastLevel,
-    /// Always a single-line string (no newlines); may contain "｜" separators.
-    pub text: String,
+    /// info | loading | prepared | progress | stopped | warning | success
+    pub variant: String,
+    pub title: String,
+    pub body: String,
+    pub note: String,
+    pub index: Option<u32>,
+    pub total: Option<u32>,
+    pub action: Option<ToastAction>,
     pub duration_ms: u32,
+    pub update: bool,
 }
 
 /// `send-progress` event payload: `{visible:false}` or `{visible:true,name,index,total}`.

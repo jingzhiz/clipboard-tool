@@ -9,6 +9,8 @@ export type Mode = "sender" | "receiver";
 export type ImageEncoding = "auto" | "png" | "jpeg";
 export type Platform = "windows" | "macos";
 export type ToastLevel = "info" | "success" | "warn" | "error";
+export type ToastVariant = "info" | "loading" | "prepared" | "progress" | "stopped" | "warning" | "success";
+export type ToastEventAction = NonNullable<ToastEvent["action"]>;
 export type ToastKind = "sender" | "receiver";
 export type WindowKind = "settings" | "progress" | "toast";
 export type OpenDirKind = "received" | "data" | "logs";
@@ -44,6 +46,7 @@ export interface SettingsView {
   platform: Platform;
   autostartEffective: boolean;
   notificationStatus: NotificationStatus | string;
+  firstRun: boolean;
 }
 
 export interface SaveError {
@@ -64,6 +67,21 @@ export interface RuntimeView {
   autostartEffective: boolean;
   notificationStatus: NotificationStatus | string;
   revision: number;
+  preparing: boolean;
+  recent: RecentEntry[];
+}
+
+export interface RecentEntry {
+  id: string;
+  name: string;
+  kind: string;
+  status: "restored" | "saved" | "blocked" | "missing";
+  sizeBytes: number;
+  ageSeconds: number;
+  received: number;
+  total: number;
+  missingCount: number;
+  stalled: boolean;
 }
 
 export type SendProgressEvent =
@@ -94,8 +112,15 @@ export interface ToastEvent {
   token: number;
   kind: ToastKind;
   level: ToastLevel;
-  text: string;
+  variant: "info" | "loading" | "prepared" | "progress" | "stopped" | "warning" | "success";
+  title: string;
+  body: string;
+  note: string;
+  index?: number | null;
+  total?: number | null;
+  action?: { action: "stop-sending" | "open-settings" | "open-position" | "paste-received"; label: string; target: string } | null;
   durationMs: number;
+  update?: boolean;
 }
 
 /** 17 fields, in the canonical order used everywhere (defaults, merging, reset). */
@@ -131,8 +156,8 @@ export const DEFAULTS: Readonly<Settings> = Object.freeze({
   chunkThresholdMegabytes: 25,
   chunkPayloadChars: 5242880,
   chunkIntervalMs: 300,
-  textOnlyClipboardWrite: true,
-  restoreNativeAfterSend: true,
+  textOnlyClipboardWrite: false,
+  restoreNativeAfterSend: false,
   autoRestoreOnReceive: true,
   allowExecutablePaste: false,
   receiveRetentionDays: 3,
@@ -169,7 +194,7 @@ declare global {
       failNextOpenDir?: (message?: string) => void;
       externalSet?: (patch: Partial<Settings>) => void;
       emitRuntime?: (patch?: Partial<RuntimeView>) => void;
-      emitToast?: (payload: Partial<ToastEvent> & { text: string }) => void;
+      emitToast?: (payload: Partial<ToastEvent> & { title: string }) => void;
       emitReceiveProgress?: (payload: Partial<ReceiveProgressPayload> & { name?: string }) => void;
       setLatency?: (ms: number) => void;
       getMockView?: () => SettingsView;

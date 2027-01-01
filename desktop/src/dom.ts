@@ -16,7 +16,9 @@ export type IconName =
   | "i-file"
   | "i-image"
   | "i-alert"
-  | "i-x";
+  | "i-x"
+  | "i-clock"
+  | "i-copy";
 
 export function icon(name: IconName, cls = ""): string {
   return `<svg class="icon${cls ? " " + cls : ""}" aria-hidden="true"><use href="#${name}"></use></svg>`;

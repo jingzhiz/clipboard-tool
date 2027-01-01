@@ -1,31 +1,32 @@
-//! 发送端同步状态机（对齐 C# `SenderEngine.cs` 与 TECH_PLAN §2.3）。
+//! 发送端状态机（UX V3：本机优先、后台准备）。
 //!
-//! 由 app 的 actor 线程调用；不内部加锁。`tick(now)` 驱动分块发送（每 interval 写一块，
-//! 写失败原地重试，连续 3 次失败停止）与 1.5 秒后的原生内容还原。
+//! 重活（ZIP、图片编码、gzip、base64url）在线程里完成；剪贴板在准备期间保持原样。
+//! 准备完成后回主线程核对“仍是当初那次复制”，再一次性写入信封文本 + 原生文件/图片。
+//! 用户在本机始终可以立即 Ctrl+V 原文件；跨网通道读取 CF_UNICODETEXT 得到信封。
+//! 旧的“只写纯文本 → 1.5 秒后还原”保留为隐藏兼容开关。
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::archive::{pack_paths, paths_total_size};
-use crate::envelope::{
-    encode_parts, encode_parts_with_threshold, envelope_char_len, TransferKind, TransferPackage,
-};
-use crate::format::{envelope_size, format_bytes};
+use crate::envelope::{encode_parts, encode_parts_with_threshold, TransferKind, TransferPackage};
+use crate::format::format_bytes;
 use crate::image::{build_image_name, encode_payload, extension_for_format};
 use crate::model::{
     ClipboardContent, ClipboardPlatform, ClipboardSnapshot, ClipboardWrite, Clock, EngineEvent,
-    EventSink, NativeClipboard, SettingsHandle, ToastLevel,
+    EventSink, NativeClipboard, SettingsHandle, ToastAction, ToastLevel, ToastSpec,
 };
 use crate::settings::{AppSettings, MODE_SENDER};
 
-/// 单块信封字符数达到该值（1 Mi）时 toast 改为“体积较大”提示。
-pub const LARGE_ENVELOPE_CHARS: u64 = 1024 * 1024;
-/// 发送完成后还原原生内容的延迟。
+/// 发送完成后还原原生内容的延迟（仅旧版纯文本兼容模式）。
 pub const NATIVE_RESTORE_DELAY_MS: u64 = 1500;
 /// 分块写入连续失败次数上限。
 pub const MAX_CONSECUTIVE_WRITE_FAILURES: u32 = 3;
+/// 加载态最短展示时间；完成结果在同一 Toast 原地更新。
+pub const PREP_MIN_LOADING_MS: u64 = 500;
 const MIN_INTERVAL_MS: i32 = 200;
 const MAX_INTERVAL_MS: i32 = 5000;
 
@@ -41,6 +42,28 @@ struct JobPlan {
 struct SendJob {
     plan: Arc<JobPlan>,
     base_interval_ms: u32,
+}
+
+enum PrepResult {
+    Ready {
+        package: TransferPackage,
+        parts: Vec<String>,
+        native: NativeClipboard,
+    },
+    TooLarge {
+        name: String,
+        size: u64,
+        limit_mb: u32,
+    },
+    Failed(String),
+}
+
+struct PendingPrep {
+    id: u64,
+    sequence: u64,
+    started_at: Instant,
+    rx: Receiver<PrepResult>,
+    result: Option<PrepResult>,
 }
 
 /// 发送端状态机。
@@ -60,10 +83,11 @@ pub struct SenderEngine {
     sending: bool,
     chunk_due: Option<Instant>,
     last_own_sequence: Option<u64>,
+    prep_counter: u64,
+    prep: Option<PendingPrep>,
 }
 
 impl SenderEngine {
-    /// 构造发送端（不依赖数据目录）。
     pub fn new(
         platform: Arc<dyn ClipboardPlatform>,
         settings: Arc<dyn SettingsHandle>,
@@ -86,10 +110,11 @@ impl SenderEngine {
             sending: false,
             chunk_due: None,
             last_own_sequence: None,
+            prep_counter: 0,
+            prep: None,
         }
     }
 
-    /// 与 `new` 相同，但保留一个 data_dir 供 app 对称传参（当前发送端不写盘）。
     pub fn with_data_dir(
         platform: Arc<dyn ClipboardPlatform>,
         settings: Arc<dyn SettingsHandle>,
@@ -110,9 +135,12 @@ impl SenderEngine {
         self.last_own_sequence
     }
 
-    /// 队列中还有任务，或正在发送（多块轮播/单块处理中）。
     pub fn is_sending(&self) -> bool {
         self.current.is_some() || !self.queue.is_empty()
+    }
+
+    pub fn is_preparing(&self) -> bool {
+        self.prep.is_some()
     }
 
     pub fn queued_jobs(&self) -> usize {
@@ -135,12 +163,10 @@ impl SenderEngine {
         self.last_job.as_ref().map(|j| j.plan.kind)
     }
 
-    /// 正在等待 1.5 秒后的原生内容还原。
     pub fn is_restore_pending(&self) -> bool {
         self.restore_job.is_some()
     }
 
-    /// 多块轮播中的当前进度（index = 已成功写入的块数；1 基计数）。非轮播时为 None。
     pub fn current_progress(&self) -> Option<crate::model::SendProgress> {
         if !self.sending {
             return None;
@@ -153,28 +179,25 @@ impl SenderEngine {
         })
     }
 
-    fn toast(&mut self, level: ToastLevel, text: String, duration_ms: u32) {
-        (self.events)(EngineEvent::Toast {
-            level,
-            text,
-            duration_ms,
-        });
+    fn emit_toast(&mut self, spec: ToastSpec) {
+        (self.events)(EngineEvent::Toast(spec));
     }
 
     fn emit_send_progress(&mut self, p: Option<crate::model::SendProgress>) {
         (self.events)(EngineEvent::SendProgress(p));
     }
 
-    fn state_key(&self) -> (bool, Option<String>, usize, bool) {
+    fn state_key(&self) -> (bool, Option<String>, usize, bool, bool) {
         (
             self.is_sending(),
             self.last_job.as_ref().map(|j| j.plan.display_name.clone()),
             self.queue.len(),
             self.restore_job.is_some(),
+            self.prep.is_some(),
         )
     }
 
-    fn emit_state_if_changed(&mut self, before: (bool, Option<String>, usize, bool)) {
+    fn emit_state_if_changed(&mut self, before: (bool, Option<String>, usize, bool, bool)) {
         if self.state_key() != before {
             (self.events)(EngineEvent::StateChanged);
         }
@@ -182,6 +205,113 @@ impl SenderEngine {
 
     fn clamp_interval(ms: i32) -> u32 {
         ms.clamp(MIN_INTERVAL_MS, MAX_INTERVAL_MS) as u32
+    }
+
+    fn preparing_spec(name: &str, kind: &str) -> ToastSpec {
+        ToastSpec {
+            kind: kind.to_string(),
+            level: ToastLevel::Info,
+            variant: "loading".into(),
+            title: format!("正在准备「{name}」"),
+            body: "不影响本机粘贴，准备好会提示你。".into(),
+            note: String::new(),
+            index: None,
+            total: None,
+            action: None,
+            duration_ms: 0,
+            update: false,
+        }
+    }
+
+    fn prepared_spec(name: &str, kind: &str, update: bool) -> ToastSpec {
+        ToastSpec {
+            kind: kind.to_string(),
+            level: ToastLevel::Success,
+            variant: "prepared".into(),
+            title: format!("「{name}」已准备好"),
+            body: "已放入剪贴板，等待通道同步；本机粘贴仍是原文件。".into(),
+            note: String::new(),
+            index: None,
+            total: None,
+            action: None,
+            duration_ms: 5000,
+            update,
+        }
+    }
+
+    fn progress_spec(name: &str, index: u32, total: u32) -> ToastSpec {
+        ToastSpec {
+            kind: "sender".into(),
+            level: ToastLevel::Info,
+            variant: "progress".into(),
+            title: format!("正在准备「{name}」"),
+            body: "本机仍可照常粘贴。".into(),
+            note: "完成前请先不要复制新内容。".into(),
+            index: Some(index),
+            total: Some(total),
+            action: Some(ToastAction {
+                action: "stop-sending".into(),
+                label: "停止发送".into(),
+                target: String::new(),
+            }),
+            duration_ms: 0,
+            update: true,
+        }
+    }
+
+    fn stopped_spec(prepared: usize, total: usize, update: bool) -> ToastSpec {
+        ToastSpec {
+            kind: "sender".into(),
+            level: ToastLevel::Error,
+            variant: "stopped".into(),
+            title: "分块已停止".into(),
+            body: format!("只准备了 {prepared}/{total} 块，可能缺块。请重新复制该文件再发。"),
+            note: String::new(),
+            index: None,
+            total: None,
+            action: None,
+            duration_ms: 6000,
+            update,
+        }
+    }
+
+    fn fail_spec(title: &str, body: String, level: ToastLevel, update: bool) -> ToastSpec {
+        ToastSpec {
+            kind: "sender".into(),
+            level,
+            variant: "warning".into(),
+            title: title.to_string(),
+            body,
+            note: String::new(),
+            index: None,
+            total: None,
+            action: None,
+            duration_ms: 5000,
+            update,
+        }
+    }
+
+    fn too_large_spec(name: &str, size: u64, limit_mb: u32, update: bool) -> ToastSpec {
+        ToastSpec {
+            kind: "sender".into(),
+            level: ToastLevel::Warn,
+            variant: "warning".into(),
+            title: "文件太大，未准备跨网内容".into(),
+            body: format!(
+                "「{name}」{}，超过 {limit_mb} MB 上限。本机仍可粘贴原文件。",
+                format_bytes(size)
+            ),
+            note: String::new(),
+            index: None,
+            total: None,
+            action: Some(ToastAction {
+                action: "open-settings".into(),
+                label: "调整上限".into(),
+                target: "maxAutoPackMegabytes".into(),
+            }),
+            duration_ms: 7000,
+            update,
+        }
     }
 
     /// 处理一次剪贴板快照（发送端模式）。纯文本永远不打包/不改写。
@@ -196,7 +326,10 @@ impl SenderEngine {
         if settings.mode != MODE_SENDER {
             return;
         }
+        // 新一次复制取代旧的准备结果；正在分块时由外部变更通知先中断。
+        self.prep = None;
         let seq = snapshot.sequence;
+        let rich_text = snapshot.rich_text;
         match snapshot.content {
             ClipboardContent::FileList(paths) => {
                 let paths: Vec<PathBuf> = paths
@@ -206,131 +339,52 @@ impl SenderEngine {
                 if paths.is_empty() || !settings.auto_pack_files {
                     return;
                 }
-                self.try_pack_files(paths, seq, &settings);
+                let name = paths
+                    .first()
+                    .and_then(|p| p.file_name())
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "文件".into());
+                self.start_file_prep(paths, seq, name, settings);
             }
             ClipboardContent::Image(payload) => {
-                self.try_pack_image(payload, seq, snapshot.rich_text, &settings);
+                if !settings.auto_pack_images {
+                    return;
+                }
+                if rich_text {
+                    let mut spec = Self::fail_spec(
+                        "已跳过图片准备",
+                        "检测到富文本/Office 内容，未改动剪贴板。".into(),
+                        ToastLevel::Info,
+                        false,
+                    );
+                    spec.variant = "info".into();
+                    self.emit_toast(spec);
+                    return;
+                }
+                self.start_image_prep(payload, seq, settings);
             }
-            ClipboardContent::Text(_) => {
-                // 纯文本永不打包（C# 行为）；T=T 信封只由调用方显式编码（测试/其他工具）。
-            }
+            ClipboardContent::Text(_) => {}
         }
     }
 
-    fn auto_pack_limit(settings: &AppSettings) -> u64 {
-        settings.max_auto_pack_megabytes.max(0) as u64 * 1024 * 1024
+    fn push_prep(&mut self, sequence: u64, rx: Receiver<PrepResult>, loading: ToastSpec) {
+        self.prep_counter = self.prep_counter.wrapping_add(1);
+        let id = self.prep_counter;
+        self.prep = Some(PendingPrep {
+            id,
+            sequence,
+            started_at: self.clock.now(),
+            rx,
+            result: None,
+        });
+        self.emit_toast(loading);
     }
 
-    fn try_pack_files(&mut self, paths: Vec<PathBuf>, seq: u64, settings: &AppSettings) {
-        let limit = Self::auto_pack_limit(settings);
-        let total = match paths_total_size(&paths) {
-            Ok(t) => t,
-            Err(e) => {
-                self.toast(ToastLevel::Error, format!("打包失败：{e}"), 5000);
-                return;
-            }
-        };
-        if total > limit {
-            self.toast(
-                ToastLevel::Warn,
-                format!(
-                    "超过自动打包上限（{} MB，本次 {}），未自动打包",
-                    settings.max_auto_pack_megabytes,
-                    format_bytes(total)
-                ),
-                4000,
-            );
-            return;
-        }
-        match pack_paths(&paths) {
-            Ok(out) => {
-                let package = TransferPackage {
-                    kind: TransferKind::Files,
-                    name: out.display_name,
-                    payload: out.zip,
-                };
-                self.start_send(
-                    package,
-                    seq,
-                    settings,
-                    Some(NativeClipboard::Files { paths }),
-                    TransferKind::Files,
-                );
-            }
-            Err(e) => {
-                self.toast(ToastLevel::Error, format!("打包失败：{e}"), 5000);
-            }
-        }
-    }
-
-    fn try_pack_image(
-        &mut self,
-        payload: crate::model::ImagePayload,
-        seq: u64,
-        rich_text: bool,
-        settings: &AppSettings,
-    ) {
-        if !settings.auto_pack_images {
-            return;
-        }
-        if rich_text {
-            self.toast(
-                ToastLevel::Info,
-                "检测到富文本/Office 内容，已跳过自动打包".into(),
-                3000,
-            );
-            return;
-        }
-        let encoded = match encode_payload(
-            &payload,
-            settings.image_encoding_enum(),
-            settings.jpeg_quality,
-            settings.max_image_dimension.max(0) as u32,
-        ) {
-            Ok(e) => e,
-            Err(e) => {
-                self.toast(ToastLevel::Error, format!("打包失败：{e}"), 5000);
-                return;
-            }
-        };
-        if encoded.bytes.is_empty() {
-            return;
-        }
-        let limit = Self::auto_pack_limit(settings);
-        if encoded.bytes.len() as u64 > limit {
-            self.toast(
-                ToastLevel::Warn,
-                format!(
-                    "超过自动打包上限（{} MB），未自动打包",
-                    settings.max_auto_pack_megabytes
-                ),
-                4000,
-            );
-            return;
-        }
-        let name = build_image_name(extension_for_format(encoded.format));
-        let package = TransferPackage {
-            kind: TransferKind::Image,
-            name,
-            payload: encoded.bytes,
-        };
-        // 保留原始位图（不是重新编码后的 JPEG/PNG）用于还原与本机粘贴。
-        let native = NativeClipboard::Image {
-            payload,
-            add_file: None,
-        };
-        self.start_send(package, seq, settings, Some(native), TransferKind::Image);
-    }
-
-    fn start_send(
-        &mut self,
+    fn encode_for_settings(
         package: TransferPackage,
-        read_sequence: u64,
         settings: &AppSettings,
-        native: Option<NativeClipboard>,
-        kind: TransferKind,
-    ) {
-        let encoded = if settings.chunking_enabled {
+    ) -> Result<Vec<String>, String> {
+        let parts = if settings.chunking_enabled {
             encode_parts_with_threshold(
                 &package,
                 settings.chunk_threshold_megabytes.max(0) as usize * 1024 * 1024,
@@ -338,46 +392,213 @@ impl SenderEngine {
             )
         } else {
             encode_parts(&package, 0)
-        };
-        let parts = match encoded {
-            Ok(p) => p,
-            Err(e) => {
-                self.toast(ToastLevel::Error, format!("打包失败：{e}"), 5000);
-                return;
-            }
-        };
+        }
+        .map_err(|e| e.to_string())?;
         if parts.is_empty() {
-            self.toast(ToastLevel::Error, "打包失败：信封编码结果为空".into(), 5000);
+            return Err("信封编码结果为空".into());
+        }
+        Ok(parts)
+    }
+
+    fn start_file_prep(
+        &mut self,
+        paths: Vec<PathBuf>,
+        seq: u64,
+        name: String,
+        settings: AppSettings,
+    ) {
+        let limit_mb = settings.max_auto_pack_megabytes as u32;
+        let limit = limit_mb as u64 * 1024 * 1024;
+        let (tx, rx) = mpsc::channel();
+        let worker_name = name.clone();
+        let spawn = std::thread::Builder::new()
+            .name("clip-sender-prep".into())
+            .spawn(move || {
+                let result = (|| -> PrepResult {
+                    let total = match paths_total_size(&paths) {
+                        Ok(total) => total,
+                        Err(e) => return PrepResult::Failed(format!("打包失败：{e}")),
+                    };
+                    if total > limit {
+                        return PrepResult::TooLarge {
+                            name: worker_name.clone(),
+                            size: total,
+                            limit_mb,
+                        };
+                    }
+                    let out = match pack_paths(&paths) {
+                        Ok(out) => out,
+                        Err(e) => return PrepResult::Failed(format!("打包失败：{e}")),
+                    };
+                    let package = TransferPackage {
+                        kind: TransferKind::Files,
+                        name: out.display_name,
+                        payload: out.zip,
+                    };
+                    let parts = match Self::encode_for_settings(package.clone(), &settings) {
+                        Ok(parts) => parts,
+                        Err(e) => return PrepResult::Failed(format!("打包失败：{e}")),
+                    };
+                    PrepResult::Ready {
+                        package,
+                        parts,
+                        native: NativeClipboard::Files { paths },
+                    }
+                })();
+                let _ = tx.send(result);
+            });
+        if let Err(e) = spawn {
+            self.emit_toast(Self::fail_spec(
+                "未能准备跨网内容",
+                format!("后台准备启动失败：{e}"),
+                ToastLevel::Error,
+                false,
+            ));
             return;
         }
-        // 空闲时校验读取期间剪贴板是否又变了；忙时（队列）不校验。
-        if !self.is_sending() {
-            match self.platform.change_count() {
-                Ok(seq) if seq == read_sequence => {}
-                _ => return, // 处理期间剪贴板内容已变化，放弃写入信封（静默）
+        let loading = Self::preparing_spec(&name, "sender");
+        self.push_prep(seq, rx, loading);
+    }
+
+    fn start_image_prep(
+        &mut self,
+        payload: crate::model::ImagePayload,
+        seq: u64,
+        settings: AppSettings,
+    ) {
+        let limit_mb = settings.max_auto_pack_megabytes as u32;
+        let limit = limit_mb as u64 * 1024 * 1024;
+        let (tx, rx) = mpsc::channel();
+        let spawn = std::thread::Builder::new()
+            .name("clip-sender-prep".into())
+            .spawn(move || {
+                let result = (|| -> PrepResult {
+                    let encoded = match encode_payload(
+                        &payload,
+                        settings.image_encoding_enum(),
+                        settings.jpeg_quality,
+                        settings.max_image_dimension.max(0) as u32,
+                    ) {
+                        Ok(e) => e,
+                        Err(e) => return PrepResult::Failed(format!("打包失败：{e}")),
+                    };
+                    if encoded.bytes.is_empty() {
+                        return PrepResult::Failed("图片编码结果为空".into());
+                    }
+                    if encoded.bytes.len() as u64 > limit {
+                        return PrepResult::TooLarge {
+                            name: "图片".into(),
+                            size: encoded.bytes.len() as u64,
+                            limit_mb,
+                        };
+                    }
+                    let name = build_image_name(extension_for_format(encoded.format));
+                    let package = TransferPackage {
+                        kind: TransferKind::Image,
+                        name,
+                        payload: encoded.bytes,
+                    };
+                    let parts = match Self::encode_for_settings(package.clone(), &settings) {
+                        Ok(parts) => parts,
+                        Err(e) => return PrepResult::Failed(format!("打包失败：{e}")),
+                    };
+                    // 本机粘贴保留原始位图，不是重新编码后的 JPEG/PNG。
+                    PrepResult::Ready {
+                        package,
+                        parts,
+                        native: NativeClipboard::Image {
+                            payload,
+                            add_file: None,
+                        },
+                    }
+                })();
+                let _ = tx.send(result);
+            });
+        if let Err(e) = spawn {
+            self.emit_toast(Self::fail_spec(
+                "未能准备跨网内容",
+                format!("后台准备启动失败：{e}"),
+                ToastLevel::Error,
+                false,
+            ));
+            return;
+        }
+        let loading = Self::preparing_spec("图片", "sender");
+        self.push_prep(seq, rx, loading);
+    }
+
+    fn tick_prep(&mut self, now: Instant) {
+        let Some(prep) = self.prep.as_mut() else {
+            return;
+        };
+        if prep.result.is_none() {
+            match prep.rx.try_recv() {
+                Ok(result) => prep.result = Some(result),
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => {
+                    prep.result = Some(PrepResult::Failed("后台准备中断".into()))
+                }
             }
         }
-        let job = SendJob {
-            plan: Arc::new(JobPlan {
+        let ready_at = prep.started_at + Duration::from_millis(PREP_MIN_LOADING_MS);
+        if now < ready_at {
+            return;
+        }
+        let Some(prep) = self.prep.take() else {
+            return;
+        };
+        let _ = prep.id;
+        // 准备期间剪贴板又被复制 → 丢弃旧结果，绝不覆盖新内容。
+        match self.platform.change_count() {
+            Ok(seq) if seq == prep.sequence => {}
+            _ => return,
+        }
+        if self.settings.snapshot().mode != MODE_SENDER {
+            return;
+        }
+        let Some(result) = prep.result else {
+            return;
+        };
+        self.commit_prep(result);
+    }
+
+    fn commit_prep(&mut self, result: PrepResult) {
+        match result {
+            PrepResult::Failed(message) => {
+                self.emit_toast(Self::fail_spec(
+                    "未能准备跨网内容",
+                    message,
+                    ToastLevel::Error,
+                    true,
+                ));
+            }
+            PrepResult::TooLarge {
+                name,
+                size,
+                limit_mb,
+            } => {
+                self.emit_toast(Self::too_large_spec(&name, size, limit_mb, true));
+            }
+            PrepResult::Ready {
+                package,
                 parts,
                 native,
-                display_name: package.name,
-                kind,
-            }),
-            base_interval_ms: Self::clamp_interval(settings.chunk_interval_ms),
-        };
-        if self.is_sending() {
-            let ahead = self.queue.len() + usize::from(self.current.is_some());
-            let name = job.plan.display_name.clone();
-            self.queue.push_back(job);
-            self.toast(
-                ToastLevel::Info,
-                format!("已打包：{name}｜排队发送（前面还有 {ahead} 个）"),
-                4000,
-            );
-        } else {
-            self.queue.push_back(job);
-            self.start_next_job();
+            } => {
+                let settings = self.settings.snapshot().normalize();
+                let job = SendJob {
+                    plan: Arc::new(JobPlan {
+                        parts,
+                        native: Some(native),
+                        display_name: package.name,
+                        kind: package.kind,
+                    }),
+                    base_interval_ms: Self::clamp_interval(settings.chunk_interval_ms),
+                };
+                self.queue.push_back(job);
+                if self.current.is_none() {
+                    self.start_next_job();
+                }
+            }
         }
     }
 
@@ -393,15 +614,17 @@ impl SenderEngine {
             }
             match self.write_part(&job, 0) {
                 Ok(()) => {
-                    self.report_single_part_sent(&job);
-                    self.retain_as_last(job);
+                    self.retain_as_last(job.clone());
+                    self.emit_toast(Self::prepared_spec(&job.plan.display_name, "sender", true));
+                    self.schedule_native_restore(&job);
                 }
                 Err(reason) => {
-                    self.toast(
+                    self.emit_toast(Self::fail_spec(
+                        "未能准备跨网内容",
+                        format!("写入剪贴板失败：{reason}"),
                         ToastLevel::Error,
-                        format!("写入剪贴板失败，未生成信封：{reason}"),
-                        5000,
-                    );
+                        true,
+                    ));
                 }
             }
             self.current = None;
@@ -411,31 +634,6 @@ impl SenderEngine {
             self.sending = false;
             self.emit_send_progress(None);
         }
-    }
-
-    fn report_single_part_sent(&mut self, job: &SendJob) {
-        let chars = envelope_char_len(&job.plan.parts[0]);
-        let size_text = format!("{}（按字符）", envelope_size(chars));
-        if chars >= LARGE_ENVELOPE_CHARS {
-            self.toast(
-                ToastLevel::Warn,
-                format!(
-                    "已打包：{}，信封 {size_text}。体积较大：若内网提示“信封损坏或通道截断”，请在设置中确认已开启自动分块发送（需通道自动同步剪贴板）或减小文件",
-                    job.plan.display_name
-                ),
-                8000,
-            );
-        } else {
-            self.toast(
-                ToastLevel::Info,
-                format!(
-                    "已打包：{}，信封 {size_text}｜Ctrl+V 粘进跨网通道",
-                    job.plan.display_name
-                ),
-                5000,
-            );
-        }
-        self.schedule_native_restore(job);
     }
 
     fn write_part(&mut self, job: &SendJob, index: usize) -> Result<(), String> {
@@ -465,11 +663,12 @@ impl SenderEngine {
 
     fn start_carousel(&mut self, job: SendJob) {
         if let Err(reason) = self.write_part(&job, 0) {
-            self.toast(
+            self.emit_toast(Self::fail_spec(
+                "未能准备跨网内容",
+                format!("写入剪贴板失败：{reason}"),
                 ToastLevel::Error,
-                format!("写入剪贴板失败，未生成信封：{reason}"),
-                5000,
-            );
+                true,
+            ));
             self.current = None;
             self.start_next_job();
             return;
@@ -481,16 +680,7 @@ impl SenderEngine {
         self.current = Some(job.clone());
         self.chunk_due =
             Some(self.clock.now() + Duration::from_millis(job.base_interval_ms as u64));
-        let total_chars: u64 = job.plan.parts.iter().map(|p| envelope_char_len(p)).sum();
-        self.toast(
-            ToastLevel::Info,
-            format!(
-                "已打包：{}，分块发送 1/{total}｜信封共 {}（按字符）",
-                job.plan.display_name,
-                envelope_size(total_chars)
-            ),
-            5000,
-        );
+        self.emit_toast(Self::progress_spec(&job.plan.display_name, 1, total as u32));
         self.emit_send_progress(Some(crate::model::SendProgress {
             name: job.plan.display_name.clone(),
             index: 1,
@@ -502,15 +692,7 @@ impl SenderEngine {
         self.chunk_due = None;
         self.sending = false;
         self.current = None;
-        let total = job.plan.parts.len();
-        self.toast(
-            ToastLevel::Info,
-            format!(
-                "分块发送完成：「{}」{total} 块｜内网若提示缺块，右键托盘 →“重发上一个文件”",
-                job.plan.display_name
-            ),
-            6000,
-        );
+        self.emit_toast(Self::prepared_spec(&job.plan.display_name, "sender", true));
         self.retain_as_last(job.clone());
         self.schedule_native_restore(&job);
         self.start_next_job();
@@ -520,17 +702,16 @@ impl SenderEngine {
         self.chunk_due = None;
         self.sending = false;
         self.current = None;
-        let progress = format!("已发 {}/{} 块", self.next_index, job.plan.parts.len());
-        self.toast(
-            ToastLevel::Warn,
-            format!(
-                "发送已中断：检测到新的复制操作（「{}」{progress}）｜需要时右键托盘 →“重发上一个文件”",
-                job.plan.display_name
-            ),
-            6000,
-        );
-        self.retain_as_last(job);
+        self.queue.clear();
+        self.emit_toast(Self::stopped_spec(
+            self.next_index,
+            job.plan.parts.len(),
+            true,
+        ));
+        self.next_index = 0;
         self.emit_send_progress(None);
+        // 旧任务不自动恢复; 用户重新复制即可。保留为 last 以便托盘“重发”仍可用。
+        self.retain_as_last(job);
         self.start_next_job();
     }
 
@@ -565,7 +746,6 @@ impl SenderEngine {
         let Some(job) = self.restore_job.take() else {
             return;
         };
-        // 仍在发送/队列非空（IsSending）→ 丢弃本次还原（新任务完成时会重新排期）
         if self.is_sending() {
             return;
         }
@@ -611,7 +791,6 @@ impl SenderEngine {
             return;
         };
         let total = job.plan.parts.len();
-        // 轮播期间检测外部复制：序列号不再等于我们最近一次写入 → 立即中断。
         match self.platform.change_count() {
             Ok(seq) if Some(seq) == self.last_own_sequence => {}
             _ => {
@@ -625,18 +804,15 @@ impl SenderEngine {
         }
         let index = self.next_index;
         match self.write_part(&job, index) {
-            Err(reason) => {
+            Err(_reason) => {
                 self.consecutive_failures += 1;
                 if self.consecutive_failures >= MAX_CONSECUTIVE_WRITE_FAILURES {
-                    self.toast(
-                        ToastLevel::Error,
-                        format!(
-                            "分块发送失败，已停止（第 {}/{total} 块）：{reason}",
-                            index + 1
-                        ),
-                        5000,
-                    );
+                    self.emit_toast(Self::stopped_spec(self.next_index, total, true));
+                    self.retain_as_last(job);
                     self.current = None;
+                    self.sending = false;
+                    self.chunk_due = None;
+                    self.emit_send_progress(None);
                     self.start_next_job();
                 } else {
                     self.chunk_due = Some(now + Duration::from_millis(job.base_interval_ms as u64));
@@ -653,33 +829,67 @@ impl SenderEngine {
                 if self.next_index >= total {
                     self.complete_chunks(job);
                 } else {
+                    self.emit_toast(Self::progress_spec(
+                        &job.plan.display_name,
+                        self.next_index as u32,
+                        total as u32,
+                    ));
                     self.chunk_due = Some(now + Duration::from_millis(job.base_interval_ms as u64));
                 }
             }
         }
     }
 
-    /// 驱动定时逻辑（`now` 传 `clock.now()`；建议 ≤50ms 调用一次）。
+    /// 驱动定时逻辑（建议 ≤50ms 调用一次）。
     pub fn tick(&mut self, now: Instant) {
         let before = self.state_key();
+        self.tick_prep(now);
         self.tick_restore(now);
         self.tick_chunks(now);
         self.emit_state_if_changed(before);
     }
 
-    /// 外部复制通知：若正在轮播发送则立即中断（保留为“上一个文件”以便重发）。
-    /// 注意：仅由 app 在确认是**外部**变更（seq != last_own_sequence）时调用；自己的写入不要调用。
-    pub fn notify_external_change(&mut self) {
+    /// 外部复制通知：分块发送立即中断；进行中的后台准备直接作废。
+    /// Returns whether an in-flight preparation was cancelled (its loading toast is now stale).
+    pub fn notify_external_change(&mut self) -> bool {
         let before = self.state_key();
+        let had_prep = self.prep.take().is_some();
         if self.sending {
             if let Some(job) = self.current.clone() {
                 self.abort_for_external_copy(job);
             }
         }
         self.emit_state_if_changed(before);
+        had_prep
     }
 
-    /// 重发上一个任务（完成后成为新的 last_job 可再次重发）。没有可重发任务或非 sender 模式 → false。
+    /// 分块进度面板的「停止发送」。
+    pub fn stop_sending(&mut self) -> bool {
+        let before = self.state_key();
+        let mut stopped = false;
+        if self.sending {
+            if let Some(job) = self.current.clone() {
+                self.emit_toast(Self::stopped_spec(
+                    self.next_index,
+                    job.plan.parts.len(),
+                    true,
+                ));
+                // Keep the interrupted job available from the tray's resend action.
+                self.retain_as_last(job);
+                stopped = true;
+            }
+        }
+        self.chunk_due = None;
+        self.sending = false;
+        self.current = None;
+        self.queue.clear();
+        self.next_index = 0;
+        self.emit_send_progress(None);
+        self.emit_state_if_changed(before);
+        stopped
+    }
+
+    /// 重发上一个任务。没有可重发任务或非 sender 模式 → false。
     pub fn resend_last(&mut self) -> bool {
         let before = self.state_key();
         let ok = self.resend_last_inner();
@@ -696,13 +906,8 @@ impl SenderEngine {
             return false;
         };
         job.base_interval_ms = Self::clamp_interval(settings.chunk_interval_ms);
-        let desc = if job.plan.parts.len() > 1 {
-            format!("{}（{} 块）", job.plan.display_name, job.plan.parts.len())
-        } else {
-            job.plan.display_name.clone()
-        };
+        self.emit_toast(Self::preparing_spec(&job.plan.display_name, "sender"));
         self.queue.push_back(job);
-        self.toast(ToastLevel::Info, format!("重新发送：{desc}"), 4000);
         if self.current.is_none() {
             self.start_next_job();
         }
@@ -714,16 +919,345 @@ impl SenderEngine {
         self.sending = false;
         self.current = None;
         self.queue.clear();
-        // 偏差（按 PRD S-10/S-20）：取消同时放弃等待中的原生还原，避免切模式/退出后仍写剪贴板。
+        self.next_index = 0;
+        self.prep = None;
         self.restore_job = None;
         self.restore_deadline = None;
         self.emit_send_progress(None);
     }
 
-    /// 取消进行中的发送并清空队列（模式切换/退出时调用）。同时清掉等待中的原生还原。
+    /// 取消进行中的发送、准备与队列（模式切换/敏感设置变更/退出时调用）。
     pub fn cancel(&mut self) {
         let before = self.state_key();
         self.cancel_inner();
         self.emit_state_if_changed(before);
+    }
+
+    #[cfg(test)]
+    fn prep_result_ready_for_test(&self) -> bool {
+        self.prep
+            .as_ref()
+            .is_some_and(|pending| pending.result.is_some())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{PlatformError, ReadFlags, WriteReceipt};
+    use std::sync::Mutex;
+
+    struct TestClock {
+        now: Mutex<Instant>,
+    }
+
+    impl TestClock {
+        fn new() -> Self {
+            Self {
+                now: Mutex::new(Instant::now()),
+            }
+        }
+
+        fn set(&self, now: Instant) {
+            *self.now.lock().unwrap() = now;
+        }
+    }
+
+    impl Clock for TestClock {
+        fn now(&self) -> Instant {
+            *self.now.lock().unwrap()
+        }
+    }
+
+    struct TestPlatform {
+        sequence: Mutex<u64>,
+        writes: Mutex<Vec<ClipboardWrite>>,
+    }
+
+    impl TestPlatform {
+        fn new() -> Self {
+            Self {
+                sequence: Mutex::new(1),
+                writes: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn writes(&self) -> Vec<ClipboardWrite> {
+            self.writes.lock().unwrap().clone()
+        }
+    }
+
+    impl ClipboardPlatform for TestPlatform {
+        fn change_count(&self) -> Result<u64, PlatformError> {
+            Ok(*self.sequence.lock().unwrap())
+        }
+
+        fn read(&self, _flags: ReadFlags) -> Result<Option<ClipboardSnapshot>, PlatformError> {
+            Ok(None)
+        }
+
+        fn write(&self, write: ClipboardWrite) -> Result<WriteReceipt, PlatformError> {
+            let mut sequence = self.sequence.lock().unwrap();
+            *sequence += 1;
+            let wrote_native = matches!(
+                write,
+                ClipboardWrite::Native(_)
+                    | ClipboardWrite::Envelope {
+                        native: Some(NativeClipboard::Files { .. } | NativeClipboard::Image { .. }),
+                        ..
+                    }
+            );
+            self.writes.lock().unwrap().push(write);
+            Ok(WriteReceipt {
+                sequence: *sequence,
+                wrote_native,
+            })
+        }
+    }
+
+    struct TestSettings(Mutex<AppSettings>);
+
+    impl SettingsHandle for TestSettings {
+        fn snapshot(&self) -> AppSettings {
+            self.0.lock().unwrap().clone()
+        }
+    }
+
+    fn fixture(
+        settings: AppSettings,
+    ) -> (
+        SenderEngine,
+        Arc<TestPlatform>,
+        Arc<TestClock>,
+        Arc<Mutex<Vec<ToastSpec>>>,
+    ) {
+        let platform = Arc::new(TestPlatform::new());
+        let clock = Arc::new(TestClock::new());
+        let toasts = Arc::new(Mutex::new(Vec::new()));
+        let sink_toasts = toasts.clone();
+        let sink: EventSink = Box::new(move |event| {
+            if let EngineEvent::Toast(spec) = event {
+                sink_toasts.lock().unwrap().push(spec);
+            }
+        });
+        let platform_port: Arc<dyn ClipboardPlatform> = platform.clone();
+        let clock_port: Arc<dyn Clock> = clock.clone();
+        let engine = SenderEngine::new(
+            platform_port,
+            Arc::new(TestSettings(Mutex::new(settings))),
+            clock_port,
+            sink,
+        );
+        (engine, platform, clock, toasts)
+    }
+
+    fn sender_settings() -> AppSettings {
+        let mut settings = AppSettings::default();
+        settings.mode = MODE_SENDER.to_string();
+        settings
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "clipboard-bridge-ux-v3-{}-{name}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn file_snapshot(path: &Path, sequence: u64) -> ClipboardSnapshot {
+        ClipboardSnapshot {
+            sequence,
+            content: ClipboardContent::FileList(vec![path.to_path_buf()]),
+            rich_text: false,
+        }
+    }
+
+    /// Advance the engine while the clipboard must stay untouched, until the worker has
+    /// handed its result to the main thread (still inside the 500 ms loading window).
+    fn wait_for_worker(engine: &mut SenderEngine, base: Instant) {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            engine.tick(base);
+            if engine.prep_result_ready_for_test() {
+                return;
+            }
+            assert!(Instant::now() < deadline, "后台准备在 15 秒内没有完成");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn local_first_commit_keeps_native_and_waits_for_minimum_loading() {
+        let dir = temp_dir("single-part");
+        let file = dir.join("sample.txt");
+        std::fs::write(&file, b"local-first clipboard".repeat(64)).unwrap();
+        let (mut engine, platform, clock, toasts) = fixture(sender_settings());
+        let base = clock.now();
+
+        engine.on_clipboard_snapshot(file_snapshot(&file, 1));
+        assert!(engine.is_preparing());
+        assert!(
+            platform.writes().is_empty(),
+            "后台准备期间剪贴板必须保持原样"
+        );
+        {
+            let shown = toasts.lock().unwrap();
+            assert_eq!(shown.len(), 1);
+            assert_eq!(shown[0].variant, "loading");
+            assert_eq!(shown[0].kind, "sender");
+            assert_eq!(shown[0].duration_ms, 0);
+            assert!(shown[0].title.starts_with("正在准备「"));
+            assert!(shown[0].title.ends_with("」"));
+        }
+
+        wait_for_worker(&mut engine, base);
+        assert!(platform.writes().is_empty());
+        engine.tick(base + Duration::from_millis(PREP_MIN_LOADING_MS - 1));
+        assert!(
+            platform.writes().is_empty(),
+            "加载态不足 500 ms 时不得提前写入"
+        );
+        engine.tick(base + Duration::from_millis(PREP_MIN_LOADING_MS));
+
+        let writes = platform.writes();
+        assert_eq!(writes.len(), 1, "信封文本与原生格式应在一次写入中并存");
+        match &writes[0] {
+            ClipboardWrite::Envelope {
+                text,
+                native: Some(NativeClipboard::Files { paths }),
+            } => {
+                assert!(text.starts_with("@@XCB1"));
+                assert_eq!(paths, &vec![file.clone()]);
+            }
+            other => panic!("应写入带原文件的信封，而不是纯文本：{other:?}"),
+        }
+        assert_eq!(engine.last_own_sequence(), Some(2));
+        assert!(!engine.is_restore_pending(), "本机优先路径不应安排定时还原");
+        assert_eq!(engine.last_job_parts(), Some(1));
+
+        {
+            let shown = toasts.lock().unwrap();
+            assert_eq!(shown.len(), 2);
+            assert_eq!(shown[1].variant, "prepared");
+            assert!(shown[1].update, "完成态应原地更新同一条 Toast");
+            assert!(shown[1].duration_ms > 0);
+            let inner = shown[0].title.trim_start_matches("正在准备").to_string();
+            assert_eq!(shown[1].title, format!("{inner}已准备好"));
+        }
+
+        // Well past the legacy 1.5 s restore point there is still only the one write.
+        engine.tick(base + Duration::from_millis(3_000));
+        assert_eq!(platform.writes().len(), 1);
+        assert!(!engine.is_restore_pending());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn every_chunk_carries_the_native_file_until_the_final_update() {
+        let dir = temp_dir("multi-part");
+        let file = dir.join("large.bin");
+        let mut random = 0x9e37_79b9u32;
+        let mut bytes = Vec::with_capacity(1_500_000);
+        for _ in 0..1_500_000 {
+            random ^= random << 13;
+            random ^= random >> 17;
+            random ^= random << 5;
+            bytes.push((random & 0xff) as u8);
+        }
+        std::fs::write(&file, bytes).unwrap();
+
+        let mut settings = sender_settings();
+        settings.chunking_enabled = true;
+        settings.chunk_threshold_megabytes = 1;
+        settings.chunk_payload_chars = 1_000_000;
+        settings.chunk_interval_ms = 300;
+        let (mut engine, platform, clock, toasts) = fixture(settings);
+        let base = clock.now();
+
+        engine.on_clipboard_snapshot(file_snapshot(&file, 1));
+        wait_for_worker(&mut engine, base);
+        let mut now = base + Duration::from_millis(PREP_MIN_LOADING_MS);
+        clock.set(now);
+        engine.tick(now);
+        assert_eq!(platform.writes().len(), 1);
+        let total = {
+            let shown = toasts.lock().unwrap();
+            let progress = shown
+                .iter()
+                .rev()
+                .find(|toast| toast.variant == "progress")
+                .expect("多块任务应显示进度 Toast")
+                .clone();
+            assert_eq!(progress.index, Some(1));
+            assert_eq!(progress.update, true);
+            assert!(progress.action.is_some());
+            progress.total.unwrap() as usize
+        };
+        assert!(total >= 2, "测试文件应触发至少两块");
+
+        for _ in 0..(total * 3 + 10) {
+            if !engine.is_sending() {
+                break;
+            }
+            now += Duration::from_millis(300);
+            clock.set(now);
+            engine.tick(now);
+        }
+        assert!(!engine.is_sending(), "全部块写完后应结束发送");
+        let writes = platform.writes();
+        assert_eq!(writes.len(), total, "每一块只写一次");
+        for (index, write) in writes.iter().enumerate() {
+            match write {
+                ClipboardWrite::Envelope {
+                    text,
+                    native: Some(NativeClipboard::Files { paths }),
+                } => {
+                    assert!(text.starts_with("@@XCB1"), "第 {index} 块不是信封文本");
+                    assert_eq!(paths, &vec![file.clone()], "第 {index} 块缺少原生文件");
+                }
+                other => panic!("第 {index} 块没有同时带原生格式：{other:?}"),
+            }
+        }
+        let shown = toasts.lock().unwrap();
+        let final_toast = shown.last().unwrap();
+        assert_eq!(final_toast.variant, "prepared");
+        assert!(final_toast.update, "全部块结束后原位更新为已准备好");
+        assert!(!engine.is_restore_pending());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn external_copy_discards_an_inflight_preparation() {
+        let dir = temp_dir("external-copy");
+        let file = dir.join("sample.txt");
+        std::fs::write(&file, b"cancel me".repeat(128)).unwrap();
+        let (mut engine, platform, clock, toasts) = fixture(sender_settings());
+        let base = clock.now();
+
+        engine.on_clipboard_snapshot(file_snapshot(&file, 1));
+        wait_for_worker(&mut engine, base);
+        assert!(engine.notify_external_change(), "应报告取消了一个加载态");
+        assert!(!engine.is_preparing());
+        engine.tick(base + Duration::from_millis(PREP_MIN_LOADING_MS + 100));
+        assert!(
+            platform.writes().is_empty(),
+            "旧准备结果不得覆盖新复制的内容"
+        );
+        let shown = toasts.lock().unwrap();
+        assert_eq!(
+            shown
+                .iter()
+                .map(|toast| toast.variant.as_str())
+                .collect::<Vec<_>>(),
+            vec!["loading"]
+        );
+        assert!(
+            !engine.notify_external_change(),
+            "已取消的准备不应重复触发 Toast 清理"
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

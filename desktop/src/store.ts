@@ -241,7 +241,8 @@ export class SettingsStore {
         current.logPath !== incoming.logPath ||
         current.platform !== incoming.platform ||
         current.autostartEffective !== incoming.autostartEffective ||
-        current.notificationStatus !== incoming.notificationStatus;
+        current.notificationStatus !== incoming.notificationStatus ||
+        current.firstRun !== incoming.firstRun;
       if (metaChanged) {
         this.view = { ...incoming, settings: current.settings };
         this.emit("meta");

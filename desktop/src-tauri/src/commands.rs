@@ -4,7 +4,7 @@ use std::sync::mpsc::{self, Sender};
 use std::time::Duration;
 
 use serde_json::Value;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::actor::{ActorMsg, AppCtl, Reply};
@@ -107,4 +107,65 @@ pub async fn dismiss_progress(ctl: State<'_, AppCtl>) -> Result<(), String> {
 pub async fn dismiss_toast(token: u64, ctl: State<'_, AppCtl>) -> Result<(), String> {
     let tx = ctl.tx.clone();
     request(tx, move |reply| ActorMsg::DismissToast { token, reply }).await
+}
+
+#[tauri::command]
+pub async fn stop_sending(ctl: State<'_, AppCtl>) -> Result<bool, String> {
+    let tx = ctl.tx.clone();
+    request(tx, ActorMsg::StopSending).await
+}
+
+#[tauri::command]
+pub async fn paste_received(id: String, ctl: State<'_, AppCtl>) -> Result<bool, String> {
+    let tx = ctl.tx.clone();
+    request(tx, move |reply| ActorMsg::PasteReceived { id, reply }).await
+}
+
+#[tauri::command]
+pub async fn complete_first_run(mode: String, ctl: State<'_, AppCtl>) -> Result<(), String> {
+    let tx = ctl.tx.clone();
+    request(tx, move |reply| ActorMsg::CompleteFirstRun { mode, reply }).await
+}
+
+/// Open settings, optionally focusing a specific numeric control (e.g. maxAutoPackMegabytes).
+#[tauri::command]
+pub async fn open_settings(app: AppHandle, focus: Option<String>) -> Result<(), String> {
+    crate::windows::show_settings(&app);
+    let focus = focus.unwrap_or_default();
+    app.emit("settings-focus", serde_json::json!({ "focus": focus }))
+        .map_err(|e| format!("emit_failed: {e}"))
+}
+
+/// Open a received row's location. Only a validated ID below Received/ (or Received/ itself)
+/// can ever be passed to the OS opener.
+#[tauri::command]
+pub async fn open_received(app: AppHandle, id: Option<String>) -> Result<(), String> {
+    let root = clip_core::received_dir();
+    let path = match id.filter(|v| clip_core::receiver::is_safe_transfer_id(v)) {
+        Some(id) => {
+            let candidate = root.join(id);
+            if candidate.exists() {
+                candidate
+            } else {
+                root
+            }
+        }
+        None => root,
+    };
+    let _ = std::fs::create_dir_all(&path);
+    app.opener()
+        .open_path(path.to_string_lossy().into_owned(), None::<&str>)
+        .map_err(|e| format!("open_failed: {e}"))
+}
+
+#[tauri::command]
+pub async fn resize_toast(app: AppHandle, height: f64) -> Result<(), String> {
+    crate::windows::resize_toast(&app, height);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_settings_title(app: AppHandle, first_run: bool) -> Result<(), String> {
+    crate::windows::set_settings_title(&app, first_run);
+    Ok(())
 }

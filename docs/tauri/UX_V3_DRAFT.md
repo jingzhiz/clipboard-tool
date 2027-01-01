@@ -1,6 +1,6 @@
-# 剪贴桥 · UX V3 体验修订草案
+# 剪贴桥 · UX V3 体验修订
 
-> **状态：待确认原型（2027-01-01）。** 视觉、布局与「本机优先」异步交互仍是静态草案，尚未改生产界面或发送/接收逻辑。唯一已同步到生产的是用户在评审中明确要求的默认参数与上限：自动打包上限默认 50 MB / 可调 1–1024 MB、自动分块阈值默认 25 MB、每块默认 5 MiB。基线为 `main` 的 `4abfaea docs: record startup hint verification and CI run`；旧「纸桥 V2」原型保留作追溯。
+> **状态：已进入生产（2027-01-01）。** 本文记录 `4abfaea..21c9396` 确认的原型与实现口径；视觉、布局与「本机优先」异步交互已落到 `desktop/` 与 `desktop/src-tauri/`。原型目录保留作设计追溯，旧「纸桥 V2」原型不再代表当前界面。原生窗口标题条与系统菜单宽度由操作系统绘制；两端托盘图标都带橙 / 蓝模式点。
 
 ## 1. 这版要解决什么
 
@@ -12,7 +12,7 @@
 2. **本机优先、异步反馈**：复制后本机粘贴不被打断，后台准备的内容「准备好再说」，分块可看进度、可停止。
 3. **最近接收能直接用**：已写回 / 仅保存 / 缺块各自说明，能再次粘贴或打开位置。
 
-> 以下交互（异步准备、同一条 Toast 原地更新、最小加载展示、停止发送、最近接收操作等）是 **UX 草案**，不代表当前生产 V2 已具备这些行为；确认后再拆生产任务。
+> 以下交互均已实现：异步准备、同一条 Toast 原地更新、最小加载展示、停止发送、最近接收操作等；实现细节与测试见 §5、§6。
 
 ## 2. 文件与快速查看
 
@@ -106,21 +106,31 @@ Toast 里**彻底移除品牌、端名、内网/外网说明和 `toast-meta`**�
 - 文字完整保留 j/g 下伸部：`jingzhi` 用实色粗体 `line-height:1.28`，不使用渐变文字裁切；`Powered by` 用正常大小写，直接读作 “Powered by jingzhi”。
 - CSS 入口：`ux-v3.css` → `.maker-signature` / `.maker-mark` / `.maker-copy` / `.maker-kicker` / `.maker-name`；变体 `.side-signature`、`.maker-signature--meta`、`.maker-signature--duo`；评审总览页有同款独立实现。
 
-## 5. 已同步到生产的参数（用户本轮明确要求）
+## 5. 已进入生产的实现（2027-01-01）
 
-- 前端 `desktop/src/types.ts` 默认：自动打包上限 `maxAutoPackMegabytes` 仍 50 MB；分块阈值 `chunkThresholdMegabytes` 10 → **25 MB**；每块载荷 `chunkPayloadChars` 3 MiB → **5 MiB（5,242,880 字符）**；块间隔仍 300 ms。
-- 前端 `validation.ts`：`maxAutoPackMegabytes` 规范化上限 100 → **1024**（最小 1）；`templates.ts` 数值框 max 同步 1024。阈值仍 1–100 MB、每块仍 1–20 MB。
-- Rust `clip-core/src/settings.rs`：`AppSettings::default()` 的阈值 25、每块 `5 * 1024 * 1024`；`normalize` 的 `max_auto_pack_megabytes` clamp 1..=1024；旧 JSON 缺失阈值且每块仍为历史默认（5,242,880 / 1,000,000 / 300,000）时升级到新默认；现代文件中的自定义值保留。
-- 验证：前端 `npm test` 2 个文件 16 项通过、`npm run build` 通过；Rust `cargo fmt --all -- --check`、`cargo test --workspace --offline` 通过（clip-core 86、golden 4、clip-desktop 7、clip-platform-macos 24、clip-platform-windows 34，合计 155 项，2 个 doctest 忽略）。
-- 生产默认说明需同步的文档：`PRD.md`、`TEST_PLAN.md`、`DEV_API.md`、`CHANGELOG.md`。除这些参数默认/范围/序列化与测试外，**生产 UI、托盘、logo、发送异步与接收最近列表均未改**；`release.zip` 为用户文件，不纳入仓库。
+### 行为与参数
 
-## 6. 待确认后再进生产
+- **发送端默认本机优先**：`clip-core/src/sender.rs` 的后台准备期间不改写剪贴板；准备好后一次写入 `ClipboardWrite::Envelope { text, native: Some(...) }`，Windows 同时提供 Unicode 信封文本与原生 FileDrop/Bitmap。多块发送的**每一块**都带原生格式，最后一块完成后只更新状态，不再定时还原、不拦截 V。准备结果回主线程前核对剪贴板序号，期间有新复制即丢弃旧结果。
+- **兼容开关**：`textOnlyClipboardWrite` / `restoreNativeAfterSend` 仍保留在设置 JSON 与 Rust 引擎中，供纯文本通道兼容与旧配置使用；生产界面不暴露。`AppSettings::default()` 两者均为 `false`，旧的 `true,true` 默认组合在加载时升级为 `false,false`，单独自定义值保留。
+- **默认参数**：自动打包上限 50 MB（1–1024）、分块阈值 25 MB（1–100）、每块 5 MiB（5,242,880 字符）、块间隔 300 ms。前后端默认、clamp 与数值框 max 一致；旧 JSON 缺阈值且每块仍为历史默认时升级为新默认。
+- **反馈**：`toast.ts` / `actor.rs` 用同一 token 原地更新 loading → prepared；loading 最短展示 500 ms；八条 V3 文案去品牌与端名；进度事件驱动接收浮窗与发送进度；停止、外部复制打断、超限均可恢复，没有回执不声称已送达。
+- **接收端最近接收**：`receiver.rs::recent_entries` 返回已写回 / 仅保存 / 缺块三类状态；活跃传输只在停滞告警后进入缺块行，新块到达即恢复；设置页固定三行高、卡内滚动，支持再次粘贴、打开位置，相对时间每 15 秒刷新。
+- **首次启动 / 方向 / 签名**：`desktop/src/templates.ts`、`settings.ts` 实现首启两卡、单个方向下拉、发送端两张准备卡、接收端最近接收、贴底通栏通用卡、侧栏「Powered by jingzhi」与模式色桥接；`SettingsView.firstRun` 由 Rust 在 `first_install && manual_launch` 时给出，`complete_first_run` 保存模式后隐藏。
+- **图标与托盘**：`desktop/src-tauri/icons/` 全部平台图标换为「双端一线」；`tray.rs` 在各平台使用内嵌 32px 模式图标（右下橙点=发送端、蓝点=接收端，蓝底双端标志），随模式切换刷新，不再生成方向菜单项；工具提示与新文案同步。macOS 的彩色模式图标只通过 Rust 编译检查，仍需真机确认菜单栏观感。
 
-1. 发送端默认改为「本机优先：后台异步准备，完成后同时放好原文件与信封文本」，是否作为默认路径？纯文本兼容保留折叠。
-2. 「准备中 → 准备好」同一条 Toast 原地更新、加载态最短展示 500 ms、没有回执不说「已送达」、超限仍可本机粘贴这些状态语义。
-3. 分块进度面板显示「x/y 块」与 **停止发送**；被新复制打断后的缺块提示是否足够。
-4. 接收端「最近接收」保留哪些操作（再次粘贴、打开位置、缺块重发提示）以及记录保留时长。
-5. 首次启动的两张结果卡文案与「关闭后仍在托盘运行」的说明。
-6. 新标志「双端一线」、英文窗口主名、设置页侧栏改用单个「方向」下拉、托盘菜单去掉方向切换并用色点表达方向，以及制作者签名首次启动页的双主题色桥接渐变。
+### 自动化验证（本轮最终）
 
-确认方向后，再按 `docs/tauri/APP_IPC.md` / `UI_DESIGN.md` 的现有实现拆分生产任务并补测试。
+- 前端 `npm test`：16 项通过；`npm run build`：通过。
+- Rust：`cargo fmt --all -- --check` 通过；`cargo test --workspace --offline` 通过，clip-core 91、golden 4、clip-desktop 7、clip-platform-macos 24、clip-platform-windows 34，共 **160** 项。
+- 新增覆盖：本机优先一次写入与 500 ms 最短 loading、外部复制丢弃旧准备、多块每块带原生格式、最近接收在告警前隐藏且告警后刷新、新旧设置默认迁移、托盘模式图标为不同 32px RGBA。视觉走查截图与可交互原型仅作评审证据，不替代真机剪贴板 / 通道验证。
+
+## 6. 已确认口径（原待确认项）
+
+1. 发送端默认「本机优先」：后台异步准备，完成后同时放好原文件与信封文本；纯文本兼容折叠保留在引擎与设置 JSON。
+2. 准备中 → 准备好共用同一 Toast；loading 最短 500 ms；无回执不说「已送达」；超限仍可本机粘贴。
+3. 分块进度面板显示「x/y 块」与 **停止发送**；被新复制打断后保留「分块已停止」提示，由用户重新复制发起。
+4. 接收端「最近接收」保留再次粘贴、打开位置、缺块提示三类操作入口；列表为本次进程内最近 10 条完整接收 + 停滞缺块会话，退出即清空，接收目录按保留期清理。
+5. 首次启动 `first_install && manual_launch` 时显示两卡，选择后才隐藏；页脚保留「窗口关闭后继续在托盘运行」。
+6. 新标志、英文窗口主名（原生标题 `ClipboardBridge / 设置`、`ClipboardBridge / 开始使用`）、单个方向下拉、托盘去方向菜单并用橙/蓝点表达模式，以及首启签名双主题色桥接均已落地。
+
+更细的历史规格见 `PRD.md` / `UI_DESIGN.md` / `TEST_PLAN.md`；其中与本节冲突的旧 V2 描述（固定 1.5 s 还原、双模式卡、方向菜单、渐进式启动提示等）以本节与生产代码为准。

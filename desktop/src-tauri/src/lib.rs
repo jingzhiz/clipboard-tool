@@ -65,6 +65,8 @@ pub fn run() {
 
             // Load settings (creates/normalizes settings.json when missing or corrupt).
             let store = clip_core::SettingsStore::new(clip_core::settings_path());
+            let first_install =
+                store.load_report().status == clip_core::SettingsLoadStatus::Missing;
             let settings = store.load_or_init();
             logging::info(
                 "app",
@@ -110,6 +112,7 @@ pub fn run() {
             // A normal launch is user-initiated and gets a startup hint; logon autostart
             // (`--startup`) stays silent. The second-instance callback above handles re-launch.
             let manual_launch = !std::env::args_os().any(|arg| arg == "--startup");
+            let first_run = first_install && manual_launch;
             let join = actor::spawn_actor(
                 handle.clone(),
                 tx.clone(),
@@ -117,7 +120,8 @@ pub fn run() {
                 store,
                 settings,
                 bundle,
-                manual_launch,
+                manual_launch && !first_run,
+                first_run,
             );
             app.state::<AppCtl>().set_join(join);
 
@@ -154,7 +158,14 @@ pub fn run() {
             commands::open_dir,
             commands::open_notification_settings,
             commands::dismiss_progress,
-            commands::dismiss_toast
+            commands::dismiss_toast,
+            commands::stop_sending,
+            commands::paste_received,
+            commands::complete_first_run,
+            commands::open_settings,
+            commands::open_received,
+            commands::resize_toast,
+            commands::set_settings_title
         ])
         .build(tauri::generate_context!())
         .expect("error while building ClipboardBridge");

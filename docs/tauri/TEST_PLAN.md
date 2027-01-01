@@ -2,6 +2,8 @@
 
 > **历史规划文档（2027-01-01 仓库清理后注）**：本文是 V2 重构启动阶段的测试方案，保留用于追溯覆盖项与验收思路。文中旧 C# 实现、`qa/REPORT.md`、`docs/CONTRACTS.md` 及旧 `qa/*.ps1` 路径已从当前代码树移除（可在 Git 历史 `0c7c23e`/`c08e888` 查阅），不再是当前可运行资产；当前 E2E 只依赖 V2 应用与 `clip-core` 的 `qa_oracle` 示例，见 [`E2E_TAURI.md`](E2E_TAURI.md)。实际已落地的测试与证据见 [`DEV_API.md`](DEV_API.md)、[`GOLDEN.md`](GOLDEN.md)、[`E2E_TAURI.md`](E2E_TAURI.md) 与 `docs/tauri/evidence/`。
 >
+> **UX V3 当前基线（2027-01-01）**：本文件中的 S-17/S-21（固定 1.5 s 还原）、S-19/R-20 旧托盘文案、C-08 方向切换菜单等均为 V2 历史验收项；当前生产默认与新增覆盖（本机优先一次写入、每块原生格式、500 ms 最短 loading、外部复制丢弃旧准备、最近接收与停滞刷新、设置迁移、模式托盘图标）见 [`UX_V3_DRAFT.md`](UX_V3_DRAFT.md) §5。当前自动化结果：前端 16 项 + Rust 工作区 160 项通过；**旧 Windows 真剪贴板 E2E 9/9 是 V3 前证据，V3 异步 / 菜单位图 / 最近接收交互尚未重跑真机 E2E，macOS 真机仍待验证**。
+>
 > 状态（2027-01-01 更新）：本文件保留为测试方案与验收入口；Tauri 实现、单元/golden 结果与 Windows 真桌面 E2E 实测见 [`E2E_TAURI.md`](E2E_TAURI.md)、[`GOLDEN.md`](GOLDEN.md)、[`DEV_API.md`](DEV_API.md)。其中要求的 macOS 真机手测、NSIS 安装/卸载等尚未闭环的项目仍为待办，不以 CI 编译代替验收。  
 > 行为基线（历史）：`c08e888` 的 1.0.0 旧 C# 实现与当时契约文档；[`README.md`](../../README.md) 辅助说明。旧实现与基线文档已从当前树移除；v1 的全局热键、按键注入、轮播重发均已作废。
 > 路径约定：`clip-core` 为纯 Rust 协议/领域 crate；`clip-platform` 为系统适配层；`src-tauri`、前端目录及本文以“建议/拟建”标注的文件名需在开工前由 lead 确认。测试数据只写入临时目录，不提交生成的大文件。
