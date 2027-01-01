@@ -21,6 +21,7 @@
 - V2-only 仓库清理后的 E2E：新增 `clip-core` 的 `qa_oracle` 示例作为协议适配器与夹具生成器，去掉脚本对 .NET / 旧 C# DLL 的依赖；以 release exe 复跑全开 **9/9** 通过，报告见 `docs/tauri/evidence/windows-e2e-v2-oracle-2027-01-01.txt`。
 - Windows NSIS 安装包（含离线 WebView2，未签名）已用 `tauri build --bundles nsis` 成功构建；安装/卸载与签名尚需干净验收机手测。
 - GitHub Actions CI 在提交 `2dd3cb4` 上双 job 通过：Windows 前端/格式/工作区测试 + release exe artifact，macOS 前端/核心与平台单测 + universal `.app`/`.dmg` artifact。
+- V2-only 清理提交 `1b0aa22` 的 GitHub Actions run [`53083126802`](https://github.com/jingzhiz/clipboard-tool/actions/runs/53083126802) 双 job 全步骤通过：Windows 运行前端测试/构建、Rust fmt 与工作区 153 项测试、构建 `qa_oracle` 示例及 release exe artifact；macOS 运行前端/核心与平台纯逻辑测试并产出 universal `.app`/`.dmg` artifact。证据见 [`docs/tauri/evidence/ci-run-2027-01-01-v2-only.txt`](docs/tauri/evidence/ci-run-2027-01-01-v2-only.txt)。
 
 ### Changed
 
