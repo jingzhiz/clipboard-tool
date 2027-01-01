@@ -178,26 +178,26 @@ export function receiverPageHtml(): string {
                   <strong class="check-title-lg" id="auto-restore-label">自动放入剪贴板</strong>
                   ${switchControl({ setting: "autoRestoreOnReceive", testid: "toggle-autoRestoreOnReceive", labelledby: "auto-restore-label" })}
                 </div>
+
+                <div class="paste-preview" role="note" data-testid="paste-preview" aria-label="写回后可直接粘贴文件、文件夹和图片">
+                  <div class="paste-preview-main">
+                    <div class="paste-preview-title">${icon("i-clipboard")}<span data-paste-title>写回后可直接粘贴</span></div>
+                    <div class="paste-chips">
+                      <span class="paste-chip">${icon("i-file")}文件</span>
+                      <span class="paste-chip">${icon("i-folder")}文件夹</span>
+                      <span class="paste-chip">${icon("i-image")}图片</span>
+                    </div>
+                  </div>
+                  <div class="paste-keys" aria-hidden="true" data-keys-win><kbd>Ctrl</kbd><span>+</span><kbd>V</kbd></div>
+                  <div class="paste-keys" aria-hidden="true" data-keys-mac><kbd>⌘</kbd><kbd>V</kbd></div>
+                </div>
+
                 <div class="hairline" aria-hidden="true"></div>
                 <div class="check-row">
                   <div class="check-copy"><strong>允许写回可执行文件包</strong><small><span class="badge badge-warning">不推荐</span>默认只保存，不写回</small>${err("allowExecutablePaste")}</div>
                   ${switchControl({ setting: "allowExecutablePaste", testid: "toggle-allowExecutablePaste", label: "允许自动写回含可执行文件的文件包", describedby: "exec-note" })}
                 </div>
               </div>
-
-              <div class="paste-preview" role="note" data-testid="paste-preview" aria-label="写回后可直接粘贴文件、文件夹和图片">
-                <div class="paste-preview-main">
-                  <div class="paste-preview-title">${icon("i-clipboard")}<span data-paste-title>写回后可直接粘贴</span></div>
-                  <div class="paste-chips">
-                    <span class="paste-chip">${icon("i-file")}文件</span>
-                    <span class="paste-chip">${icon("i-folder")}文件夹</span>
-                    <span class="paste-chip">${icon("i-image")}图片</span>
-                  </div>
-                </div>
-                <div class="paste-keys" aria-hidden="true" data-keys-win><kbd>Ctrl</kbd><span>+</span><kbd>V</kbd></div>
-                <div class="paste-keys" aria-hidden="true" data-keys-mac><kbd>⌘</kbd><kbd>V</kbd></div>
-              </div>
-
               <div class="safety-box" role="note" data-testid="safety-box">
                 ${icon("i-shield")}
                 <div>
