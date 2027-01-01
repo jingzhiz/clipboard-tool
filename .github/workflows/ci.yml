@@ -76,7 +76,8 @@ jobs:
 
   macos:
     name: macOS · universal app + dmg (beta, unsigned)
-    runs-on: macos-14
+    # 使用 GitHub 维护的 latest 标签；固定旧版 macos-14 在托管 runner 退役后会直接被拒绝。
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
