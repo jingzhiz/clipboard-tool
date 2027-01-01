@@ -155,6 +155,13 @@ body.mode-receiver .maker-signature {
 /* Save pill is persistent in V3; errors remain actionable. */
 .save-state { background: rgba(255, 255, 255, 0.74); }
 .save-state .save-retry { border: 0; background: transparent; color: var(--accent-ink); font: inherit; font-weight: 650; cursor: pointer; padding: 0; margin-left: 3px; }
+.page-head-actions { display: flex; align-items: center; flex: none; gap: 6px; }
+.app-version {
+  display: inline-flex; align-items: center; flex: none; height: 22px; padding: 0 7px;
+  border: 1px solid #dce6f1; border-radius: 7px; background: rgba(255, 255, 255, 0.72);
+  color: #5c7188; font-size: 10px; font-weight: 650; line-height: 1; letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums; white-space: nowrap; user-select: text;
+}
 .page-body > .two-col > .card { min-height: 0; }
 .recent-card .card-head .card-ico { background: #eaf0f7; color: #4f6780; }
 
@@ -166,7 +173,7 @@ body.mode-receiver .maker-signature {
 
 /* ---------- Recent receives ---------- */
 .recent-list {
-  display: flex; flex-direction: column; flex: none; max-height: 154px; margin: 3px 0 0; padding: 0;
+  display: flex; flex-direction: column; flex: none; max-height: 206px; margin: 3px 0 0; padding: 0;
   overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #c5d4e3 transparent; list-style: none;
 }
 .recent-list::-webkit-scrollbar { width: 6px; }
@@ -244,4 +251,5 @@ body.mode-receiver .maker-signature {
 .firstrun-choice--sender .choice-cta { color: #9c4509; }
 .firstrun-choice--receiver .choice-cta { color: #0d47a8; }
 .firstrun-foot { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 20px; color: #60758c; font-size: 11px; line-height: 16px; }
+.firstrun-foot-right { display: inline-flex; align-items: center; gap: 10px; }
 .firstrun-error { margin-top: 10px; color: #b43f36; font-size: 11px; line-height: 16px; }

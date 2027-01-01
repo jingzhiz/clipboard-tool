@@ -63,19 +63,25 @@ jobs:
         run: cargo build --release -p clip-desktop --features tauri/custom-protocol
         working-directory: desktop/src-tauri
 
-      - name: Record executable hash
+      - name: Stage versioned executable and record hash
         shell: pwsh
         run: |
           $exe = "desktop/src-tauri/target/release/clipboardbridge.exe"
+          $version = (Get-Content "desktop/src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json).version
+          $stagedDir = "clipboardbridge-windows"
+          $stagedName = "ClipboardBridge_${version}_x64.exe"
+          $stagedExe = Join-Path $stagedDir $stagedName
+          New-Item -ItemType Directory -Force -Path $stagedDir | Out-Null
+          Copy-Item -LiteralPath $exe -Destination $stagedExe -Force
           $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
           $size = (Get-Item -LiteralPath $exe).Length
-          "clipboardbridge.exe sha256=$hash bytes=$size" | Tee-Object -FilePath clipboardbridge-windows.sha256.txt
+          "$stagedName sha256=$hash bytes=$size" | Tee-Object -FilePath clipboardbridge-windows.sha256.txt
 
       - uses: actions/upload-artifact@v4
         with:
           name: clipboardbridge-windows-release
           path: |
-            desktop/src-tauri/target/release/clipboardbridge.exe
+            clipboardbridge-windows/
             clipboardbridge-windows.sha256.txt
           if-no-files-found: error
 
@@ -119,7 +125,10 @@ jobs:
           BUNDLE="desktop/src-tauri/target/universal-apple-darwin/release/bundle"
           find "$BUNDLE" -print | sed -n '1,120p'
           mkdir -p dist-macos
-          cp "$BUNDLE/dmg/"*.dmg dist-macos/
+          VERSION="$(node -p "require('./desktop/src-tauri/tauri.conf.json').version")"
+          DMG="$(find "$BUNDLE/dmg" -maxdepth 1 -type f -name '*.dmg' -print -quit)"
+          test -n "$DMG"
+          cp "$DMG" "dist-macos/ClipboardBridge_${VERSION}_universal.dmg"
           ls -la "$BUNDLE/macos"
           (cd dist-macos && shasum -a 256 *.dmg > SHA256SUMS.txt && cat SHA256SUMS.txt)
 

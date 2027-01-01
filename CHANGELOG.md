@@ -2,7 +2,7 @@
 
 本项目的显著变更记录在此。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
-## [Unreleased] — 2.0.0（Tauri 2 重构）
+## [Unreleased] — 2.0.1（Tauri 2 重构）
 
 ### Added
 
@@ -17,8 +17,9 @@
 - 普通手动启动后右下角保留模式提示（首次安装改为引导选择方向）：按实际自动打包开关说明能力与本机粘贴；`--startup` 登录自启保持静默，已有真实 toast 时优先保留真实通知。提示采用 UX V3 的无品牌、无端名紧凑样式。
 - 壳层新增启动/模式切换提示文案单测（`clip-desktop` 5 → 7 项，工作区共 155 项）：覆盖接收端粘贴快捷键、发送端文件/图片开关四种组合、关闭自动打包时不虚假承诺，以及模式切换文案。
 - 开发文档：[`docs/tauri/DEV_API.md`](docs/tauri/DEV_API.md)（核心 API / 平台 trait）与 [`docs/tauri/E2E_TAURI.md`](docs/tauri/E2E_TAURI.md)（Windows 真桌面 E2E 用法与结果）。
-- **UX V3 进入生产**，设计口径与实现清单见 [`docs/tauri/UX_V3_DRAFT.md`](docs/tauri/UX_V3_DRAFT.md)：发送端默认「本机优先」，后台异步准备期间不改剪贴板；Windows 完成后以延迟渲染纯文本信封交接，首次读取材料化后约 100 ms 宽限写回原生（详见 Fixed）；隐藏开关仅保留在引擎/设置 JSON 并由平台托管。同 token 的加载→就绪原地更新与 500 ms 最短 loading、停止分块、超限、接收可执行包、最近接收再次粘贴等反馈统一为八类 V3 Toast。设置窗 900×640 改为单个方向下拉、发送端「准备内容 / 打包与分块」与接收端「收到后 / 最近接收」等高双卡、贴底通栏「通用」、首启方向选择页与「Powered by jingzhi」签名；去掉图片格式/质量/最大边与兼容模式界面。全部平台图标换为「双端一线」，托盘菜单去掉方向项，托盘图标以右下角橙/蓝点区分当前方向。
-- 测试：前端 Vitest 17 项纯逻辑单测；`clip-core` 94 项单测 + 4 项 C# golden 集成测试；平台与壳层纯逻辑单测共 65 项，工作区合计 163 项。新增覆盖延迟渲染材料化后的原生还原、多块延迟交接与停止还原、最短 loading、外部复制丢弃旧准备、接收最近列表与停滞刷新、平台托管设置、托盘双模式图标。
+- **UX V3 进入生产**，设计口径与实现清单见 [`docs/tauri/UX_V3_DRAFT.md`](docs/tauri/UX_V3_DRAFT.md)：发送端默认「本机优先」，后台异步准备期间不改剪贴板；Windows 完成后以延迟渲染纯文本信封交接，首次读取材料化后约 600 ms 宽限写回原生（详见 Fixed）；隐藏开关仅保留在引擎/设置 JSON 并由平台托管。同 token 的加载→就绪原地更新与 500 ms 最短 loading、停止分块、超限、接收可执行包、最近接收再次粘贴等反馈统一为八类 V3 Toast。设置窗 900×640 改为单个方向下拉、发送端「准备内容 / 打包与分块」与接收端「收到后 / 最近接收」等高双卡、贴底通栏「通用」、首启方向选择页与「Powered by jingzhi」签名；去掉图片格式/质量/最大边与兼容模式界面。全部平台图标换为「双端一线」，托盘菜单去掉方向项，托盘图标以右下角橙/蓝点区分当前方向。
+- **2.0.1**：设置页右上角、首次启动页页脚显示当前应用版本（`v<x.y.z>`，直接读取 Tauri 配置，避免界面与安装包版本不一致）；接收端「最近接收」滚动区由三行增高至四行，更多记录在卡内滚动。
+- 测试：前端 Vitest 18 项纯逻辑单测；`clip-core` 96 项单测 + 4 项 C# golden 集成测试；平台与壳层纯逻辑单测共 65 项，工作区合计 165 项。新增覆盖延迟渲染材料化后的原生还原、多块延迟交接与停止还原、最短 loading、外部复制丢弃旧准备、接收最近列表与停滞刷新、平台托管设置、托盘双模式图标、接收端晚到覆盖保护。
 - GitHub Actions CI：Windows 运行前端测试/构建、Rust 格式检查与工作区测试、构建 release exe；macOS runner 运行核心/平台单测并构建 universal `.app` + `.dmg`（Beta，未签名）。真实剪贴板 E2E 只在交互式 Windows 桌面本地/验收机执行。
 - Windows 真桌面 E2E 证据：debug 与 release 可执行文件均以隔离数据目录全开 9/9 通过（文件/图片/多块收发与原生剪贴板恢复），报告收录于 `docs/tauri/evidence/`。
 - V2-only 仓库清理后的 E2E：新增 `clip-core` 的 `qa_oracle` 示例作为协议适配器与夹具生成器，去掉脚本对 .NET / 旧 C# DLL 的依赖；以 release exe 复跑全开 **9/9** 通过，报告见 `docs/tauri/evidence/windows-e2e-v2-oracle-2027-01-01.txt`。
@@ -35,12 +36,13 @@
 - 数据目录沿用 `%LOCALAPPDATA%\ClipboardBridge`（可用 `CLIPBOARD_BRIDGE_DATA` 覆盖）；macOS 使用 `~/Library/Application Support/ClipboardBridge`。
 - 打包由 .NET 单文件 exe 改为 Tauri NSIS 安装包（含离线 WebView2 安装器）；macOS 使用 GitHub Actions 构建 `.app` / `.dmg`。
 - `qa/e2e-tauri.ps1` 改用 `clip-core` 的 `qa_oracle`（`encode` / `pack-encode` / `inspect`）生成接收夹具并回读发送信封；报告字段由旧 C# 交叉校验改为 `coreRoundtrip=OK`，只要求 Windows PowerShell 5.1，不再需要 .NET SDK 或旧 C# 产物。
-- Windows 本机构建新增仓库根目录成品收集：在 `desktop/` 下运行 `npm run release:collect`（或 `npm run release:build` 一步构建并收集），将可直接运行的 `release/clipboardbridge.exe`、NSIS 安装包与 `SHA256SUMS.txt` 从深层 `target/release` 同步到仓库根目录 `release/`；该目录为本地产物、已忽略不入库。
+- 今后所有分发产物文件名都带 `x.y.z` 版本号：Windows 独立可执行文件 `ClipboardBridge_<x.y.z>_x64.exe`、NSIS 安装包 `ClipboardBridge_<x.y.z>_x64-setup.exe`、macOS 镜像 `ClipboardBridge_<x.y.z>_universal.dmg`。本机 `npm run release:collect`（或 `release:build`）只保留当前版本产物；GitHub Actions 的 Windows 与 macOS artifact 也按同一规则命名，并在校验文件中记录带版本的文件名。`release/` 为本地产物、已忽略不入库。
 
 ### Fixed
 
-- UX V3 收尾修正：方向下拉的点击层置于侧栏占位之上，发送端/接收端可正常切换；接收端左卡调整为「收到后 → 自动放入剪贴板 → 允许写回可执行文件包 → 预览 → 安全提示」；预览恢复为标题在上、文件/文件夹/图片标签与 `Ctrl+V` 在下且不再互相压叠；接收保留期由原生 `<select>` 改为自绘下拉；Toast 窗口增加四周 12 px 透明阴影留边并按气泡外框高度调整，修复顶部被裁平与圆角丢失。前端测试增至 17 项。
-- Windows 剪贴板交付改为**延迟渲染纯文本信封**：后台准备不改剪贴板；完成后登记 `CF_UNICODETEXT` 延迟格式，首个读取触发 `WM_RENDERFORMAT` 实物化并产生序列号，发送端在约 100 ms 宽限后写回原始 FileDrop/Bitmap；无人读取时 1500 ms 保底还原，分块最后一块或「停止发送」也会还原。修复此前纯文本模式固定 1.5 秒才还原本机、并存模式通道读到原生而忽略信封的问题。实测 5.8 MB exe 的首次读取得到 5,552,494 字符的 `@@XCB1|` 信封，随后约 0.17 秒剪贴板只剩原始 `FileDrop` 且无文本。提醒：交接窗口内若本机粘贴抢先成为首个读取者，本次会得到信封文本；跨机通道仍需真机验收。macOS Beta 暂保留原生优先并存路径。`clip-core` 增至 94 项、工作区共 163 项通过。
+- UX V3 收尾修正：方向下拉的点击层置于侧栏占位之上，发送端/接收端可正常切换；接收端左卡调整为「收到后 → 自动放入剪贴板 → 允许写回可执行文件包 → 预览 → 安全提示」；预览恢复为标题在上、文件/文件夹/图片标签与 `Ctrl+V` 在下且不再互相压叠；接收保留期由原生 `<select>` 改为自绘下拉；Toast 窗口增加四周 12 px 透明阴影留边并按气泡外框高度调整，修复顶部被裁平与圆角丢失。前端测试增至 18 项。
+- Windows 发送端剪贴板交付改为**延迟渲染纯文本信封**：后台准备不改剪贴板；完成后登记 `CF_UNICODETEXT` 延迟格式，首个读取触发 `WM_RENDERFORMAT` 实物化并产生序列号，发送端在 600 ms 宽限后写回原始 FileDrop/Bitmap；无人读取时 1500 ms 保底还原，分块最后一块或「停止发送」也会还原。桌面云通道实测：首次读取后约 0.6–0.7 秒剪贴板只剩原始 `FileDrop`，云通道日志确认读取 `0xD` 格式、解压并完成交接。
+- **修复接收端首次自动粘贴被通道晚到写入覆盖**：真机日志显示原生文件写回成功约 312 ms 后，桌面云仍有外部剪贴板写入，导致 Toast 正常但第一次 `Ctrl+V` 无内容，手动「再次粘贴」才成功。接收端现于写完后的 4 秒内每 350 ms 复核：若仍为同一传输的信封或被清空则再次写回原生；若用户复制了新内容或另一传输信封则立即让路。
 - 修正 base64url 字母表映射（`-`→62、`_`→63）与尾块未使用低位清零校验，修复旧 C# 实产多块信封解压/解码失败；严格拒绝非规范尾比特、gzip 尾随垃圾与缺 ISIZE 的截断 gzip（旧 C# 的宽松接受与 Rust 实际选择见 `docs/tauri/GOLDEN.md` §5.1）。
 - Windows 接收文件后写回剪贴板的路径改为普通绝对路径，去掉 `fs::canonicalize` 的 `\\?\` verbatim 前缀；修复资源管理器/Office/.NET `Clipboard.GetFileDropList()` 读到空文件列表的问题。
 - 富文本预扫描不再把 WinForms/OLE 自动附带的 `DataObject` + `Ole Private Data` 包装误判为富文本/Office 内容，并补齐 `Art::`、`Microsoft Office` 前缀识别；修复截图/位图与纯文本被错误跳过自动打包的问题。

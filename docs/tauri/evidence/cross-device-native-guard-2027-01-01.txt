@@ -1,0 +1,65 @@
+ClipboardBridge 2.0.1 — 跨机交接与接收端原生写回保护验证
+日期：2027-01-01（Asia/Shanghai）
+
+一、外网发送端 → 桌面云文本通道
+
+最终安装程序（2.0.1）已替换到当前用户安装目录，SHA-256：
+ec4b4bf3064cf22b2ab1058d968cecab0ea79233c230d825d40b6324646e7cc3
+大小：13,113,344 bytes；设置页右上角与日志均显示 2.0.1。
+
+测试素材：2 MiB 不可压缩 ZIP（hdp-grace-delivery.zip，内含 delivery.bin）。
+发送端剪贴板交接日志（bridge.log）：
+  21:21:22.917  toast loading → prepared
+  21:21:23.069  桌面云读取剪贴板，u32Format(0xd)（CF_UNICODETEXT）
+  21:21:23.075  zlib 解压
+  21:21:23.693  原生 FileDrop 写回（延迟信封首次读取后约 0.6–0.7 秒）
+桌面云 HDP 日志：
+  21:21:23.069  clipboard read data, u32Format(0xd)
+  21:21:23.682  handler over
+  21:21:23.693  native clipboard restore
+未再出现此前的“不支持的剪贴板格式 / 无法读取”错误。
+
+二、内网接收端真机日志（2.0.0，保护修复前）
+
+用户提供日志截图，关键时序：
+  21:18:58.996  snapshot kind=text
+  21:18:59.019  receive completed kind=files, saved=true, restored=true
+  21:18:59.027  toast shown token=2
+  21:21:24.100  snapshot kind=text（2 MiB ZIP）
+  21:21:24.203  own write seq=3052，receive completed, restored=true
+  21:21:24.209  toast shown token=2
+  21:21:24.515  external clipboard change seq=3053（原生写回后约 312 ms）
+用户反馈：Toast 正常出现，但首次在资源管理器 Ctrl+V 没有文件；
+点击“再次粘贴”后可以粘出文件。说明自动写回本身成功，但随后被
+桌面云接收事务的晚到写入覆盖或清空，手动重试发生在事务结束之后。
+
+三、修复
+
+clip-core/src/receiver.rs 在每次成功写回原生剪贴板后启动 4 秒保护窗，
+每 350 ms 核对一次 change_count 与剪贴板内容：
+  - 仍是本程序刚写入的原生内容：保持不动。
+  - 剪贴板为空，或变为同一次传输的信封文本：再次写回原生文件/图片。
+  - 变为用户新复制的文本、文件、图片：立即停止保护，不覆盖用户内容。
+  - 变为另一传输 id 的信封：立即停止保护，留给组装器处理新传输。
+手动“再次粘贴”同样受保护；切换方向或关闭“收到后自动放入剪贴板”会取消保护。
+
+四、自动化与产物
+
+前端 Vitest：3 个文件，18 项通过（含版本号注入/显示断言）。
+Rust：cargo fmt --all -- --check 通过；cargo test --workspace --offline 通过，
+clip-core 96、golden 4、clip-desktop 7、clip-platform-macos 24、
+clip-platform-windows 34，合计 165 项通过（2 个 doctest ignored）。
+新增接收端保护测试：
+  - 晚到覆盖为同一信封 → 修复；晚到清空 → 修复；用户新文本 → 让路。
+  - 另一传输的新信封 → 保留原样给组装器。
+
+本版本发布产物：
+  ClipboardBridge_2.0.1_x64.exe
+    size=13,113,344
+    sha256=ec4b4bf3064cf22b2ab1058d968cecab0ea79233c230d825d40b6324646e7cc3
+  ClipboardBridge_2.0.1_x64-setup.exe
+    size=302,163,951
+    sha256=667e9e45f08c1c00465d9ed17172664f1e5c68917f7968c1d84a63e963bac350
+
+限制：macOS 真机与 dmg 构建仍需 CI/真机验证；2.0.1 内网安装后的首次自动粘贴
+尚待用户安装复验。保护窗只覆盖交接后的短时晚到覆盖，不修改桌面云或系统剪贴板策略。

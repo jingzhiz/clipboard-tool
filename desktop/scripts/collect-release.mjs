@@ -20,9 +20,17 @@ const repoRoot = resolve(desktopDir, '..');
 const targetDir = join(desktopDir, 'src-tauri', 'target', 'release');
 const bundleDir = join(targetDir, 'bundle', 'nsis');
 const releaseDir = join(repoRoot, 'release');
+const tauriConfig = JSON.parse(
+  readFileSync(join(desktopDir, 'src-tauri', 'tauri.conf.json'), 'utf8'),
+);
+const version = tauriConfig.version;
+if (typeof version !== 'string' || !/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(version)) {
+  console.error(`tauri.conf.json 中的版本号无效：${String(version)}`);
+  process.exit(1);
+}
 
-const exeName = 'clipboardbridge.exe';
-const exeSource = join(targetDir, exeName);
+const exeName = `ClipboardBridge_${version}_x64.exe`;
+const exeSource = join(targetDir, 'clipboardbridge.exe');
 if (!existsSync(exeSource)) {
   console.error(`找不到 Windows release 可执行文件：${exeSource}`);
   console.error('请先构建：在 desktop 下运行 npm run tauri build（或 npm run release:build）。');
@@ -30,24 +38,19 @@ if (!existsSync(exeSource)) {
   process.exit(1);
 }
 
-const setupCandidates = existsSync(bundleDir)
-  ? readdirSync(bundleDir).filter((name) => /^ClipboardBridge_.*_x64-setup\.exe$/i.test(name))
-  : [];
-if (setupCandidates.length === 0) {
-  console.error(`找不到 NSIS 安装包：${bundleDir}\\ClipboardBridge_*_x64-setup.exe`);
+const setupName = `ClipboardBridge_${version}_x64-setup.exe`;
+const setupSource = join(bundleDir, setupName);
+if (!existsSync(setupSource)) {
+  console.error(`找不到与版本 ${version} 匹配的 NSIS 安装包：${setupSource}`);
   console.error('请先构建：在 desktop 下运行 npm run tauri build。');
   process.exit(1);
 }
-setupCandidates.sort(
-  (a, b) => statSync(join(bundleDir, b)).mtimeMs - statSync(join(bundleDir, a)).mtimeMs,
-);
-const setupName = setupCandidates[0];
-const setupSource = join(bundleDir, setupName);
 
 mkdirSync(releaseDir, { recursive: true });
-// Remove installer(s) from an older version so release/ only holds the current build.
+// Keep only this version's generated deliverables in release/. Never touch source or docs.
+const generatedExe = /^(?:clipboardbridge|ClipboardBridge_\d+\.\d+\.\d+.*_(?:x64|x64-setup))\.exe$/i;
 for (const name of readdirSync(releaseDir)) {
-  if (/^ClipboardBridge_.*_x64-setup\.exe$/i.test(name) && name !== setupName) {
+  if (generatedExe.test(name) && name !== exeName && name !== setupName) {
     rmSync(join(releaseDir, name), { force: true });
   }
 }

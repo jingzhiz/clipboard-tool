@@ -29,6 +29,10 @@ pub const MAX_COMPLETED_IDS: usize = 64;
 pub const DEFAULT_STALL_WARN_MS: u64 = 15_000;
 pub const STALE_PROGRESS_HIDE_MS: u64 = 300_000;
 pub const AUTO_RESTORE_QUIET_MS: u64 = 2_000;
+/// After writing native clipboard data, keep checking briefly for a clipboard transaction
+/// (such as a remote-desktop bridge) that lands late and clears our write.
+pub const NATIVE_GUARD_WINDOW_MS: u64 = 4_000;
+pub const NATIVE_GUARD_INTERVAL_MS: u64 = 350;
 pub const CLEANUP_INTERVAL_SECS: u64 = 600;
 pub const RECEIVED_DIR_NAME: &str = "Received";
 
@@ -80,6 +84,12 @@ struct StagedTransfer {
     size_bytes: u64,
     contains_executable: bool,
     text_content: Option<String>,
+}
+
+struct NativeGuard {
+    transfer_id: String,
+    next_check: Instant,
+    until: Instant,
 }
 
 /// C# `IsSafeId`：非空、≤64、全为小写 hex（0-9a-f）。
@@ -167,6 +177,7 @@ pub struct ReceiverEngine {
     last_progress_published: Option<ReceiveProgress>,
     stall_warn_ms: u64,
     auto_restore_deadline: Option<Instant>,
+    native_guard: Option<NativeGuard>,
     last_cleanup_at: Option<Instant>,
     last_own_sequence: Option<u64>,
     wall_anchor: SystemTime,
@@ -197,6 +208,7 @@ impl ReceiverEngine {
             last_progress_published: None,
             stall_warn_ms: DEFAULT_STALL_WARN_MS,
             auto_restore_deadline: None,
+            native_guard: None,
             last_cleanup_at: None,
             last_own_sequence: None,
             wall_anchor: SystemTime::now(),
@@ -650,6 +662,101 @@ impl ReceiverEngine {
         }
     }
 
+    /// Write native clipboard data and, after success, watch it for a short while. Some
+    /// remote-desktop bridges still finish their own clipboard transaction a few hundred
+    /// milliseconds after handing over the text. Without this guard that late write can
+    /// replace the just-restored file list with an empty or stale envelope clipboard.
+    fn restore_native_with_guard(
+        &mut self,
+        transfer: &CompletedTransfer,
+        settings: &AppSettings,
+    ) -> bool {
+        if !self.try_auto_restore(transfer, settings) {
+            return false;
+        }
+        let now = self.clock.now();
+        self.native_guard = Some(NativeGuard {
+            transfer_id: transfer.id.clone(),
+            next_check: now + Duration::from_millis(NATIVE_GUARD_INTERVAL_MS),
+            until: now + Duration::from_millis(NATIVE_GUARD_WINDOW_MS),
+        });
+        true
+    }
+
+    fn defer_native_guard(&mut self, now: Instant) {
+        let Some(guard) = self.native_guard.as_mut() else {
+            return;
+        };
+        let next = now + Duration::from_millis(NATIVE_GUARD_INTERVAL_MS);
+        if next < guard.until {
+            guard.next_check = next;
+        } else {
+            self.native_guard = None;
+        }
+    }
+
+    /// Re-assert a just-restored native clipboard if the bridge overwrote it with nothing or
+    /// the same transfer's envelope. Any other clipboard content belongs to the user and
+    /// cancels the guard. A different envelope is a new incoming transfer and is left alone.
+    fn tick_native_guard(&mut self, now: Instant) {
+        let Some(guard) = self.native_guard.as_ref() else {
+            return;
+        };
+        if now < guard.next_check {
+            return;
+        }
+        if now >= guard.until {
+            self.native_guard = None;
+            return;
+        }
+        let settings = self.settings.snapshot();
+        if settings.mode != MODE_RECEIVER || !settings.auto_restore_on_receive {
+            self.native_guard = None;
+            return;
+        }
+        let transfer_id = guard.transfer_id.clone();
+        let Some(transfer) = self.recent.iter().find(|t| t.id == transfer_id).cloned() else {
+            self.native_guard = None;
+            return;
+        };
+        match self.platform.change_count() {
+            Ok(seq) if Some(seq) == self.last_own_sequence => {
+                self.defer_native_guard(now);
+                return;
+            }
+            Err(_) => {
+                self.defer_native_guard(now);
+                return;
+            }
+            _ => {}
+        }
+        let should_reassert = match self.platform.read(crate::model::ReadFlags::ALL) {
+            Ok(None) => true,
+            Ok(Some(snap)) => match snap.content {
+                ClipboardContent::Text(text) if text.is_empty() => true,
+                ClipboardContent::Text(text) => try_parse(&text)
+                    .map(|part| part.id == transfer.id)
+                    .unwrap_or(false),
+                ClipboardContent::FileList(_) | ClipboardContent::Image(_) => false,
+            },
+            Err(_) => {
+                self.defer_native_guard(now);
+                return;
+            }
+        };
+        if should_reassert && self.try_auto_restore(&transfer, &settings) {
+            if let Some(t) = self.recent.iter_mut().find(|t| t.id == transfer.id) {
+                t.restored = true;
+            }
+            self.defer_native_guard(now);
+        } else if should_reassert {
+            // The clipboard may still be busy with the bridge; retry before the window ends.
+            self.defer_native_guard(now);
+        } else {
+            self.native_guard = None;
+        }
+    }
+
     fn tick_auto_restore(&mut self, now: Instant) {
         let Some(deadline) = self.auto_restore_deadline else {
             return;
@@ -684,7 +791,7 @@ impl ReceiverEngine {
             },
             Err(_) => return,
         }
-        if self.try_auto_restore(&transfer, &settings) {
+        if self.restore_native_with_guard(&transfer, &settings) {
             if let Some(t) = self.recent.iter_mut().find(|t| t.id == transfer.id) {
                 t.restored = true;
             }
@@ -695,6 +802,7 @@ impl ReceiverEngine {
     pub fn tick(&mut self, now: Instant) {
         let before = self.state_key();
         self.tick_auto_restore(now);
+        self.tick_native_guard(now);
         self.check_progress_and_stalls(now);
         self.emit_state_if_changed(before);
     }
@@ -761,7 +869,7 @@ impl ReceiverEngine {
             });
             return false;
         }
-        if self.try_auto_restore(&transfer, &settings) {
+        if self.restore_native_with_guard(&transfer, &settings) {
             if let Some(t) = self.recent.iter_mut().find(|t| t.id == transfer.id) {
                 t.restored = true;
             }
@@ -900,6 +1008,7 @@ impl ReceiverEngine {
         envelope_text: String,
         settings: &AppSettings,
     ) {
+        self.native_guard = None;
         let staged = match self.stage_transfer(id, &package) {
             Ok(s) => s,
             Err(msg) => {
@@ -926,7 +1035,7 @@ impl ReceiverEngine {
             restored: false,
         };
         let restored =
-            settings.auto_restore_on_receive && self.try_auto_restore(&transfer, settings);
+            settings.auto_restore_on_receive && self.restore_native_with_guard(&transfer, settings);
         transfer.restored = restored;
         self.add_recent(transfer.clone());
         self.mark_completed(id);
@@ -1096,6 +1205,195 @@ mod ux_v3_recent_tests {
         fn write(&self, _write: ClipboardWrite) -> Result<WriteReceipt, PlatformError> {
             Err(PlatformError::new("接收测试不应写剪贴板"))
         }
+    }
+
+    struct ScriptedState {
+        sequence: u64,
+        content: Option<ClipboardContent>,
+        writes: usize,
+    }
+
+    struct ScriptedPlatform {
+        state: Mutex<ScriptedState>,
+    }
+
+    impl ScriptedPlatform {
+        fn new() -> Self {
+            Self {
+                state: Mutex::new(ScriptedState {
+                    sequence: 0,
+                    content: None,
+                    writes: 0,
+                }),
+            }
+        }
+
+        /// Simulate another clipboard owner replacing our write.
+        fn interrupt(&self, content: Option<ClipboardContent>) {
+            let mut state = self.state.lock().unwrap();
+            state.sequence += 1;
+            state.content = content;
+        }
+
+        fn text(&self) -> Option<String> {
+            match &self.state.lock().unwrap().content {
+                Some(ClipboardContent::Text(text)) => Some(text.clone()),
+                _ => None,
+            }
+        }
+
+        fn writes(&self) -> usize {
+            self.state.lock().unwrap().writes
+        }
+    }
+
+    impl ClipboardPlatform for ScriptedPlatform {
+        fn change_count(&self) -> Result<u64, PlatformError> {
+            Ok(self.state.lock().unwrap().sequence)
+        }
+
+        fn read(&self, _flags: ReadFlags) -> Result<Option<ClipboardSnapshot>, PlatformError> {
+            let state = self.state.lock().unwrap();
+            Ok(state.content.clone().map(|content| ClipboardSnapshot {
+                sequence: state.sequence,
+                content,
+                rich_text: false,
+            }))
+        }
+
+        fn write(&self, write: ClipboardWrite) -> Result<WriteReceipt, PlatformError> {
+            let mut state = self.state.lock().unwrap();
+            state.sequence += 1;
+            state.writes += 1;
+            state.content = match write {
+                ClipboardWrite::Envelope { text, .. } => Some(ClipboardContent::Text(text)),
+                ClipboardWrite::Native(NativeClipboard::Text(text)) => {
+                    Some(ClipboardContent::Text(text))
+                }
+                _ => None,
+            };
+            Ok(WriteReceipt {
+                sequence: state.sequence,
+                wrote_native: true,
+            })
+        }
+    }
+
+    fn guard_test_engine(
+        name: &str,
+    ) -> (
+        ReceiverEngine,
+        Arc<ScriptedPlatform>,
+        Arc<TestClock>,
+        std::path::PathBuf,
+    ) {
+        let data_dir = std::env::temp_dir().join(format!(
+            "clipboard-bridge-native-guard-{}-{name}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&data_dir);
+        fs::create_dir_all(&data_dir).unwrap();
+        let platform = Arc::new(ScriptedPlatform::new());
+        let clock = Arc::new(TestClock(Mutex::new(Instant::now())));
+        let settings: Arc<dyn SettingsHandle> =
+            Arc::new(TestSettings(Mutex::new(AppSettings::default())));
+        let engine = ReceiverEngine::new(
+            platform.clone(),
+            settings,
+            clock.clone(),
+            Box::new(|_| {}),
+            data_dir.clone(),
+        );
+        (engine, platform, clock, data_dir)
+    }
+
+    #[test]
+    fn native_guard_reasserts_after_late_bridge_overwrite_but_yields_to_user() {
+        let (mut engine, platform, clock, data_dir) = guard_test_engine("reassert");
+        let base = clock.now();
+        let package = TransferPackage {
+            kind: TransferKind::Text,
+            name: "便笺.txt".into(),
+            payload: b"local-first text".to_vec(),
+        };
+        let parts = encode_parts(&package, 700).unwrap();
+        for part in &parts {
+            engine.on_text_snapshot(ClipboardSnapshot {
+                sequence: 1,
+                content: ClipboardContent::Text(part.clone()),
+                rich_text: false,
+            });
+        }
+        assert_eq!(platform.writes(), 1);
+        assert_eq!(platform.text().as_deref(), Some("local-first text"));
+
+        // The bridge's still-running clipboard transaction overwrites our native write
+        // with the transfer's envelope text.
+        platform.interrupt(Some(ClipboardContent::Text(parts[0].clone())));
+        *clock.0.lock().unwrap() = base + Duration::from_millis(NATIVE_GUARD_INTERVAL_MS);
+        engine.tick(clock.now());
+        assert_eq!(platform.writes(), 2, "late envelope write must be repaired");
+        assert_eq!(platform.text().as_deref(), Some("local-first text"));
+
+        // The bridge may finish by clearing the clipboard instead.
+        platform.interrupt(None);
+        *clock.0.lock().unwrap() = base + Duration::from_millis(NATIVE_GUARD_INTERVAL_MS * 2);
+        engine.tick(clock.now());
+        assert_eq!(platform.writes(), 3, "late clear must be repaired");
+        assert_eq!(platform.text().as_deref(), Some("local-first text"));
+        assert!(engine.native_guard.is_some());
+
+        // Once the user copies something else, the guard must stop immediately and leave
+        // the user's clipboard untouched.
+        platform.interrupt(Some(ClipboardContent::Text("用户新复制的内容".into())));
+        *clock.0.lock().unwrap() = base + Duration::from_millis(NATIVE_GUARD_INTERVAL_MS * 3);
+        engine.tick(clock.now());
+        assert_eq!(platform.writes(), 3);
+        assert_eq!(platform.text().as_deref(), Some("用户新复制的内容"));
+        assert!(engine.native_guard.is_none());
+        drop(engine);
+        let _ = fs::remove_dir_all(data_dir);
+    }
+
+    #[test]
+    fn native_guard_leaves_a_different_incoming_envelope_alone() {
+        let (mut engine, platform, clock, data_dir) = guard_test_engine("different-id");
+        let base = clock.now();
+        let first = encode_parts(
+            &TransferPackage {
+                kind: TransferKind::Text,
+                name: "第一条.txt".into(),
+                payload: b"first native text".to_vec(),
+            },
+            700,
+        )
+        .unwrap();
+        engine.on_text_snapshot(ClipboardSnapshot {
+            sequence: 1,
+            content: ClipboardContent::Text(first[0].clone()),
+            rich_text: false,
+        });
+        assert_eq!(platform.writes(), 1);
+
+        // A new transfer starts within the guard window. Its envelope has another id and
+        // must survive so the assembler can process it.
+        let second = encode_parts(
+            &TransferPackage {
+                kind: TransferKind::Text,
+                name: "第二条.txt".into(),
+                payload: b"second native text".to_vec(),
+            },
+            700,
+        )
+        .unwrap();
+        platform.interrupt(Some(ClipboardContent::Text(second[0].clone())));
+        *clock.0.lock().unwrap() = base + Duration::from_millis(NATIVE_GUARD_INTERVAL_MS);
+        engine.tick(clock.now());
+        assert_eq!(platform.writes(), 1);
+        assert_eq!(platform.text().as_deref(), Some(second[0].as_str()));
+        assert!(engine.native_guard.is_none());
+        drop(engine);
+        let _ = fs::remove_dir_all(data_dir);
     }
 
     #[test]

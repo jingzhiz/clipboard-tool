@@ -23,9 +23,17 @@ use crate::settings::{AppSettings, MODE_SENDER};
 
 /// 发送完成后还原原生内容的延迟（仅旧版纯文本兼容模式）。
 pub const NATIVE_RESTORE_DELAY_MS: u64 = 1500;
-/// After a reader materializes the deferred envelope, keep it available briefly so the
-/// channel can finish copying, then put the original native formats back immediately.
-pub const DEFERRED_RESTORE_GRACE_MS: u64 = 100;
+/// After a reader materializes the deferred envelope, keep the text on the clipboard long
+/// enough for a clipboard-sync channel to acknowledge the change and issue its own read.
+///
+/// The first reader is not necessarily the channel: clipboard-history and phone-continuity
+/// monitors often read immediately and materialize the delayed format. A separate channel
+/// reader (for example HDPClient) then needs roughly 130–180 ms from materialization to
+/// complete its change-ack/read handshake on this fleet. Restoring after 100 ms made that
+/// handshake fail with "format 13 is not available" and sent an empty clipboard to the
+/// remote desktop. Keep a safety margin for loaded machines; this is also the upper bound
+/// for the local handoff window when a background monitor was the first reader.
+pub const DEFERRED_RESTORE_GRACE_MS: u64 = 600;
 /// 分块写入连续失败次数上限。
 pub const MAX_CONSECUTIVE_WRITE_FAILURES: u32 = 3;
 /// 加载态最短展示时间；完成结果在同一 Toast 原地更新。
@@ -1338,6 +1346,17 @@ mod tests {
         engine.on_deferred_render(rendered_seq);
         assert_eq!(engine.last_own_sequence(), Some(rendered_seq));
 
+        // A history/phone-continuity monitor can be the first reader and materialize the
+        // delayed format. The cross-network clipboard channel acknowledges separately and
+        // reads ~130–180 ms later; it must still find the envelope text at +300 ms.
+        clock.set(now + Duration::from_millis(300));
+        engine.tick(now + Duration::from_millis(300));
+        assert_eq!(
+            platform.writes().len(),
+            1,
+            "后台剪贴板监视器抢先读取后，通道仍应有机会读到信封"
+        );
+
         now += Duration::from_millis(DEFERRED_RESTORE_GRACE_MS - 1);
         clock.set(now);
         engine.tick(now);
@@ -1430,11 +1449,7 @@ mod tests {
         now += Duration::from_millis(DEFERRED_RESTORE_GRACE_MS - 1);
         clock.set(now);
         engine.tick(now);
-        assert_eq!(
-            platform.writes().len(),
-            total,
-            "100 ms 宽限期内不应覆盖信封"
-        );
+        assert_eq!(platform.writes().len(), total, "宽限期内不应覆盖信封");
         now += Duration::from_millis(1);
         clock.set(now);
         engine.tick(now);

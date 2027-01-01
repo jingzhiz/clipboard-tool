@@ -3,6 +3,7 @@
  * All dynamic labels, records and validation messages are patched by settings.ts.
  */
 import { icon, type IconName } from "./dom";
+import { versionBadgeHtml } from "./version";
 
 function err(key: string): string {
   return `<span class="field-error" id="err-${key}" data-error-for="${key}" role="alert" hidden></span>`;
@@ -261,10 +262,13 @@ export function appShellHtml(): string {
               <h1 data-page-title>接收端</h1>
               <p data-page-desc>完整拼回后自动放进剪贴板，直接粘贴。</p>
             </div>
-            <div class="save-state is-hidden" role="status" aria-live="polite" data-testid="save-state" data-state="idle" data-key="" title="修改立即生效并自动保存">
-              ${icon("i-check", "save-icon")}
-              <span data-save-text>已保存</span>
-              <button class="save-retry" type="button" data-action="retry-save" data-testid="save-retry" hidden>重试</button>
+            <div class="page-head-actions">
+              ${versionBadgeHtml()}
+              <div class="save-state is-hidden" role="status" aria-live="polite" data-testid="save-state" data-state="idle" data-key="" title="修改立即生效并自动保存">
+                ${icon("i-check", "save-icon")}
+                <span data-save-text>已保存</span>
+                <button class="save-retry" type="button" data-action="retry-save" data-testid="save-retry" hidden>重试</button>
+              </div>
             </div>
           </header>
           <div class="page-alert" role="alert" data-save-alert data-testid="save-error" hidden>${icon("i-alert")}<span data-save-alert-text></span></div>
@@ -299,7 +303,10 @@ export function firstRunHtml(): string {
     <p class="firstrun-error" data-firstrun-error role="alert" hidden></p>
     <div class="firstrun-foot">
       <span>窗口关闭后继续在托盘运行。</span>
-      ${makerSignature("maker-signature--duo")}
+      <span class="firstrun-foot-right">
+        ${versionBadgeHtml()}
+        ${makerSignature("maker-signature--duo")}
+      </span>
     </div>
   </main>`;
 }
