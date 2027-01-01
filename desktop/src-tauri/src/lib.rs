@@ -1,6 +1,6 @@
 //! ClipboardBridge（剪贴桥）Tauri 2 app shell.
 //!
-//! Responsibilities (see docs/tauri/TECH_PLAN.md §4/§5 and docs/tauri/APP_IPC.md):
+//! Responsibilities (see docs/ARCHITECTURE.md):
 //! - create the three hidden windows, the tray icon and its native menu;
 //! - spawn the engine actor thread (clip-core engines + clipboard platform + settings store);
 //! - bridge engine events to Tauri events / windows / tray tooltip;

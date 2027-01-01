@@ -2,7 +2,7 @@
 //!
 //! 夹具来自 `qa/golden/generated`，由旧 C# Core 源码在 .NET 8 下实产；本文件不拥有期望值，
 //! 只把同一份 JSON 当作 Rust 解析器 / 累加器 / 编码器的输入与对照。
-//! 说明见 `docs/tauri/GOLDEN.md`。
+//! 测试基线与覆盖边界见 `docs/TESTING.md`。
 
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
@@ -20,7 +20,7 @@ const STRICT_COMPAT: &str = "csharp_accepts_strict_rust_may_reject";
 /// 字母表/非空，所以 `D=AA`、`D=A` 会被接受（留给累加器校验）；`NM=AB` 由严格 base64 解码拒绝。
 const PARSE_STRICT_REJECTIONS: &[&str] = &["parse.valid.name-noncanonical-tail"];
 
-/// 已知且有意的累加器严格偏差（见 GOLDEN.md §5）：非规范 base64 尾比特、gzip 尾随垃圾、
+/// 已知且有意的累加器严格偏差：非规范 base64 尾比特、gzip 尾随垃圾、
 /// 缺 ISIZE 的截断 gzip。C# 宽松接受，Rust 的严格解码/解压实现拒绝。
 const ASSEMBLE_STRICT_REJECTIONS: &[&str] = &[
     "assemble.data.base64-noncanonical-tail-bits",
@@ -174,7 +174,7 @@ fn parse_cases_match_csharp_with_documented_strict_deviations() {
     strict_rejections.sort();
     assert_eq!(
         strict_rejections, PARSE_STRICT_REJECTIONS,
-        "应与 docs/tauri/GOLDEN.md 记录的解析严格化偏差一致"
+        "应与已记录的解析严格化偏差一致"
     );
 }
 
@@ -544,6 +544,6 @@ fn assemble_cases_match_csharp_with_documented_strict_deviations() {
     strict_rejections.sort();
     assert_eq!(
         strict_rejections, ASSEMBLE_STRICT_REJECTIONS,
-        "应与 docs/tauri/GOLDEN.md 记录的累加器严格化偏差一致"
+        "应与已记录的累加器严格化偏差一致"
     );
 }

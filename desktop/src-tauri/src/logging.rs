@@ -1,6 +1,6 @@
 //! Minimal rotating file logger for the app shell.
 //!
-//! Contract (TECH_PLAN §5.2):
+//! Contract:
 //! - `<data>/logs/bridge.log`, rotated to `bridge.old.log` at ~2 MiB (only one old file kept)
 //! - UTF-8, no BOM, local time, format `yyyy-MM-dd HH:mm:ss.SSS [LEVEL] message`
 //! - never log clipboard text / payloads / file contents; write failures are swallowed
@@ -13,7 +13,7 @@ use std::sync::{Mutex, OnceLock};
 
 use time::OffsetDateTime;
 
-/// Rotate at ~2 MiB (TECH_PLAN: 约 2MB).
+/// Rotate at ~2 MiB.
 const DEFAULT_MAX_BYTES: u64 = 2 * 1024 * 1024;
 /// Hard cap for one log message (characters) so a stray huge error string cannot bloat the log.
 const MAX_MESSAGE_CHARS: usize = 1200;

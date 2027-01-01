@@ -17,7 +17,7 @@
 //! # Ok::<(), clip_core::model::PlatformError>(())
 //! ```
 //!
-//! 实现要点（TECH_PLAN §3.1 / §4.1）：
+//! 实现要点：
 //!
 //! - [`WindowsClipboard::new`] 立即启动专用工作线程：注册窗口类、`CreateWindowExW` 建隐藏顶层窗口、
 //!   `AddClipboardFormatListener`，然后跑 `GetMessageW` 消息循环；

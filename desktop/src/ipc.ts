@@ -3,7 +3,7 @@
  * `@tauri-apps/api` invoke/listen; outside Tauri (browser preview) it falls back
  * to the in-memory mock backend.
  *
- * Contract: docs/tauri/APP_IPC.md — commands get_settings, save_settings,
+ * Contract: docs/ARCHITECTURE.md and the Rust commands — commands get_settings, save_settings,
  * get_state, open_dir, open_notification_settings, dismiss_progress,
  * dismiss_toast; events settings, state-changed, send-progress,
  * receive-progress, receive-completed, toast (+ frontend-ready emitted by us).

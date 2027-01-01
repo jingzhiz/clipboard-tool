@@ -11,7 +11,7 @@
 //! - [`format`]：toast 文案用格式化工具。
 //! - [`sender`] / [`receiver`]：发送端 / 接收端同步状态机。
 //!
-//! 对外 exact 签名与用法见 `docs/tauri/DEV_API.md`。
+//! 分层与运行方式见 `docs/ARCHITECTURE.md`；对外签名和用法以本 crate 的公开导出与测试为准。
 
 pub mod model;
 pub use model::*;

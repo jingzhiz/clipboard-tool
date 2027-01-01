@@ -1,7 +1,7 @@
 /**
  * 剪贴桥 · shared types for the webview front-end.
  *
- * Wire contract follows docs/tauri/APP_IPC.md (camelCase on the JS side; Tauri maps
+ * Wire contract follows docs/ARCHITECTURE.md (camelCase on the JS side; Tauri maps
  * camelCase arguments onto Rust snake_case parameters). Settings has 17 fields.
  */
 

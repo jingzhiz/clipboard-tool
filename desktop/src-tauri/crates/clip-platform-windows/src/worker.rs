@@ -1,6 +1,6 @@
 //! Windows 剪贴板平台实现：专用工作线程 + 隐藏顶层窗口 + 消息循环。
 //!
-//! 线程模型（TECH_PLAN §3.1 / §4.1）：
+//! 线程模型：
 //! - 构造 `WindowsClipboard` 时创建一个名为 `clip-platform-windows` 的专用线程；
 //! - 线程内注册窗口类、`CreateWindowExW` 建隐藏顶层窗口（`WS_EX_TOOLWINDOW`，不用 `HWND_MESSAGE`）、
 //!   `AddClipboardFormatListener`、然后跑 `GetMessageW` 循环；
@@ -76,9 +76,9 @@ const WINDOW_CLASS: &str = "ClipBridgeClipboardWorker";
 /// 隐藏窗口标题（仅用于调试/Spy++ 识别）。
 const WINDOW_TITLE: &str = "ClipBridge clipboard worker (hidden)";
 
-/// 读：`OpenClipboard` 最多 3 次，每次间隔 50ms（TECH_PLAN §3.1）。
+/// 读：`OpenClipboard` 最多 3 次，每次间隔 50ms。
 const READ_OPEN_ATTEMPTS: usize = 3;
-/// 写：`OpenClipboard` 最多 20 次，每次间隔 50ms（TECH_PLAN §3.1）。
+/// 写：`OpenClipboard` 最多 20 次，每次间隔 50ms。
 const WRITE_OPEN_ATTEMPTS: usize = 20;
 const OPEN_RETRY_DELAY: Duration = Duration::from_millis(50);
 
@@ -428,7 +428,7 @@ fn worker_main(
         }
         match msg.message {
             WM_CLIPBOARDUPDATE => {
-                // TECH_PLAN §3.1：收到更新时只取序列号并交给回调（不在这里读内容）。
+                // 收到更新时只取序列号并交给回调（不在这里读内容）。
                 let seq = current_sequence();
                 on_change(seq);
             }
@@ -483,7 +483,7 @@ fn setup_worker() -> Result<(HWND, u32), PlatformError> {
 
     let window_name = wide_null(WINDOW_TITLE);
     // 隐藏顶层窗口：WS_OVERLAPPED（0）且从不 ShowWindow；WS_EX_TOOLWINDOW 不进任务栏/Alt+Tab。
-    // 不用 HWND_MESSAGE（message-only 窗口是否可作剪贴板监听器未验证，TECH_PLAN §3.1 明确不用）。
+    // 不用 HWND_MESSAGE（message-only 窗口是否可作剪贴板监听器未经验证）。
     let hwnd = unsafe {
         CreateWindowExW(
             WS_EX_TOOLWINDOW,
@@ -962,7 +962,7 @@ impl ClipboardIo {
         Ok((entries, wrote_native))
     }
 
-    /// 追加图片原生格式（不写 CF_BITMAP，TECH_PLAN §3.1）：
+    /// 追加图片原生格式（不写 CF_BITMAP）：
     /// - 有透明（`payload.has_alpha` 或像素中确有 alpha<255）→ CF_DIBV5（V5 头 + alpha mask）；
     /// - 无透明 → CF_DIB（32bpp BI_RGB，alpha 字节全 0xFF）；
     /// - 可选 PNG：原始是 PNG 时直接复用原字节；有透明但原始不是 PNG 时从像素编码（失败只省略 PNG）；

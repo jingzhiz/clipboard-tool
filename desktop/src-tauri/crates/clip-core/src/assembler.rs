@@ -1,6 +1,6 @@
 //! 信封组装器：按 ID 多会话、乱序/交错收块、冲突丢弃、安全解压与校验。
 //!
-//! 逐条对齐 C# `EnvelopeAssembler.cs`。Rust 侧扩展（TECH_PLAN §7）：可配置的
+//! 逐条对齐 C# `EnvelopeAssembler.cs`。Rust 侧扩展：可配置的
 //! 会话数/缓冲字符上限，超出时按“最久未更新”淘汰未完成会话（不会淘汰当前来块所属会话）。
 
 use crate::envelope::{

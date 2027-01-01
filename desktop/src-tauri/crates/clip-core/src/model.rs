@@ -1,5 +1,5 @@
 //! 平台无关的共享数据模型与 trait（被 app 与平台 crate 共同依赖，签名由 lead 冻结）。
-//! 行为契约见 docs/tauri/TECH_PLAN.md §2.3–§2.4。
+//! 平台共享的数据契约；收发行为由 `sender` / `receiver` 及其测试定义。
 
 use std::path::PathBuf;
 use std::time::Instant;

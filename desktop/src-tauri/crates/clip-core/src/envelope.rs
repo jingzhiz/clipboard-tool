@@ -1,7 +1,7 @@
 //! XCB1 信封协议：编码 / 严格解析 / `LooksLikeEnvelope`。
 //!
 //! 逐条对齐旧实现 `src/ClipboardBridge.Core/EnvelopeCodec.cs` 与
-//! `docs/tauri/TECH_PLAN.md` §2.4。协议格式：
+//! 冻结 golden 向量。协议格式：
 //!
 //! ```text
 //! @@XCB1|ID=<16 位小写 hex>|P=<1..N>|N=<1..128>|T=<F|I|T>|NM=<base64url(UTF-8 名称)>|
@@ -952,7 +952,7 @@ mod tests {
         assert_eq!(envelope_char_len("😀"), 2); // UTF-16 码元
         assert_eq!(envelope_char_len("中文"), 2);
         // check: 256Mi 上限之上直接拒绝由 try_parse 的第一道判断负责；构造只多 1 个字符的 ASCII 会耗 256MiB，
-        // 这里用内部常量关系验证（见 DEV_API 说明）。
+        // 这里用内部常量关系验证。
     }
 
     #[test]

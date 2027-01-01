@@ -1,7 +1,7 @@
 /**
  * SettingsStore — single-flight, latest-wins save queue with server-authoritative rollback.
  *
- * Rules (see report / APP_IPC.md):
+ * Rules (see docs/ARCHITECTURE.md):
  *  - the form is `view.settings` overlaid with unconfirmed local edits;
  *  - at most one `save_settings` call is in flight; edits made meanwhile stay in
  *    `edits` and only the newest snapshot is sent once the previous call settles;

@@ -1,6 +1,6 @@
 //! 应用设置：默认值、逐字段归一、旧格式升级、原子持久化、线程安全句柄。
 //!
-//! 对齐 C# `AppSettings.cs` / `SettingsStore.cs` 与 TECH_PLAN §5.1。
+//! 对齐 C# `AppSettings.cs` / `SettingsStore.cs`。
 //! 持久字段共 17 个（任务描述里的“18 个”为笔误）：JSON 键严格小写 camelCase。
 
 use crate::model::{ImageEncoding, SettingsHandle};

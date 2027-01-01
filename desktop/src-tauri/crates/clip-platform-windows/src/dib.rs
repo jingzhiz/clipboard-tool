@@ -1,6 +1,6 @@
 //! CF_DIB / CF_DIBV5 的纯逻辑解析与构造（不触碰任何 Win32 句柄，可单测）。
 //!
-//! 读取规则（TECH_PLAN §3.1）：
+//! 读取规则：
 //! - 支持 BITMAPCOREHEADER(12)、BITMAPINFOHEADER(40)、V2(52)、V3(56)、V4(108)、V5(124) 头；
 //! - 支持 1/4/8/16/24/32 bpp；压缩只支持 BI_RGB / BI_BITFIELDS / BI_ALPHABITFIELDS；
 //! - 负高度表示 top-down，行按 4 字节对齐；

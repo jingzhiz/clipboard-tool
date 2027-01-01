@@ -1,4 +1,4 @@
-//! macOS 剪贴板实现：所有 NSPasteboard 访问都在主线程闭包内完成（TECH_PLAN §3.2 / §4.1）。
+//! macOS 剪贴板实现：所有 NSPasteboard 访问都在主线程闭包内完成。
 //!
 //! 线程模型：
 //! - trait 方法（`change_count` / `read` / `write`）可在任意 **非主线程** 调用（actor / worker）；
@@ -270,7 +270,7 @@ fn read_content_on_main(pasteboard: &NSPasteboard, flags: ReadFlags) -> Option<R
 
 /// 剪贴板是否声明了富文本类型（`public.rtf` / `public.rtfd` / `public.html`）。
 ///
-/// 对应 TECH_PLAN §3.3 的 macOS 等价类预扫描（Windows 侧是 RTF/Office 私有格式清单）；
+/// macOS 的富文本等价类预扫描（Windows 侧是 RTF/Office 私有格式清单）；
 /// 真实应用清单待 W4 在 Mac 上走查确认。
 fn has_rich_text_type(pasteboard: &NSPasteboard) -> bool {
     let Some(types) = pasteboard.types() else {

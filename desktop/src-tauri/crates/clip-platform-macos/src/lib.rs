@@ -1,12 +1,12 @@
 //! # clip-platform-macos — 剪贴桥的 macOS 平台层（**beta，尚未在 Mac 真机验证**）
 //!
 //! 本 crate 实现 [`clip_core::ClipboardPlatform`] 的 macOS 版本（`NSPasteboard`），
-//! 并提供 `UNUserNotificationCenter` 的薄封装。设计依据：`docs/tauri/TECH_PLAN.md` §3.2 / §2.3–2.4 / §4.1。
+//! 并提供 `UNUserNotificationCenter` 的薄封装。运行时边界、验收清单见 `docs/TESTING.md`。
 //!
 //! > **验证状态**：开发机是 Windows，无 Mac 真机/模拟器。本 crate 只做到
 //! > `cargo check --target aarch64-apple-darwin` 与 Windows 空壳编译/纯逻辑单测通过；
 //! > 所有涉及 AppKit / UserNotifications 的**运行时行为一律标 beta**，需 W4 在真 Mac 上验收
-//! > （详见 `MACOS_BETA_NOTES.md`）。
+//! > （详见 `docs/TESTING.md` 的 macOS Beta 验收边界）。
 //!
 //! ## 平台条件编译
 //!
@@ -36,7 +36,7 @@
 //!     ```
 //!
 //!   - **不自己起轮询线程**：macOS 没有剪贴板变更通知，由 app 的 actor 每约 300ms 调用一次
-//!     `change_count()`（TECH_PLAN §2.3 / §3.2）；本 crate 只提供 `change_count/read/write`。
+//!     `change_count()`；本 crate 只提供 `change_count/read/write`。
 //!   - **调用线程约定**：`change_count()` / `read()` / `write()` 是同步阻塞方法，内部把
 //!     NSPasteboard 操作派发到主线程并等待结果；**只能在 actor / worker 等非主线程调用**。
 //!     如果从主线程直接调用，会立刻返回可读的 `PlatformError`（不排队、不阻塞、不死锁）。

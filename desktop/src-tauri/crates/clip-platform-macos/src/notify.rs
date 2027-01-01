@@ -1,6 +1,6 @@
 //! `UNUserNotificationCenter` 薄封装（macOS 12+；**beta，未在真机验证**）。
 //!
-//! 对应 TECH_PLAN §3.2 通知设计：
+//! 通知行为约定：
 //! - [`authorization_status`] 只读取授权状态（`getNotificationSettingsWithCompletionHandler:`），
 //!   **不弹窗、不请求**；
 //! - `NotDetermined` 时**不自动请求**：等第一次需要发通知 / 首次打开设置时，由 app 在一处说明 UI 后
@@ -18,7 +18,7 @@
 //! 取出后置空；即使 UN 违约重入也不会二次调用）。
 //!
 //! 注意：本地通知权限按 app 的 bundle id / 签名主体授予；`cargo tauri dev` 的未打包二进制行为
-//! 不可靠，必须在签名后的 `.app` 上做 W4 真机验收（TECH_PLAN §3.2）。
+//! 不可靠，必须在签名后的 `.app` 上做真机验收。
 
 use std::ptr::NonNull;
 use std::sync::Mutex;
@@ -36,15 +36,15 @@ use clip_core::model::PlatformError;
 
 use crate::text::{truncate_notification_body, MAX_NOTIFICATION_BODY_CHARS};
 
-/// 通知标题（TECH_PLAN §3.2：title 固定“剪贴桥”）。
+/// 通知标题固定为“剪贴桥”。
 pub const NOTIFICATION_TITLE: &str = "剪贴桥";
 
 /// 通知延迟触发的秒数。`UNTimeIntervalNotificationTrigger` 要求间隔 > 0；取 1s 让发送端先完成
 /// 自身状态更新，也避免与设置窗内的 toast 同时闪现。
 pub const NOTIFICATION_DELAY_SECS: f64 = 1.0;
 
-/// 打开“系统设置 → 通知”的深链（TECH_PLAN §3.2；macOS 13+ 定位到通知设置，12.x 可能只打开
-/// 系统设置首页——W4 真机走查）。
+/// 打开“系统设置 → 通知”的深链（macOS 13+ 定位到通知设置，12.x 可能只打开
+/// 系统设置首页——真机走查）。
 pub const NOTIFICATION_SETTINGS_URL: &str =
     "x-apple.systempreferences:com.apple.preference.notifications";
 

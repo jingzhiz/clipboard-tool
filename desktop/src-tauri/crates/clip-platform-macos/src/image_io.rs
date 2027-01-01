@@ -1,6 +1,6 @@
 //! 剪贴板图片的纯编解码逻辑（PNG / TIFF）——不依赖 objc2，Windows 上同样编译并单测。
 //!
-//! 约定（TECH_PLAN §3.2）：
+//! 约定：
 //! - 读：`public.png` → 回退 `public.tiff`；`original` 保存原类型原字节（本地还原优先原字节）；
 //! - 写：`public.png` 必写（原始是 PNG 时直接复用原字节，否则由 RGBA 像素编码）；
 //!   `public.tiff` 可选（原始是 TIFF 时复用原字节；否则尽力由像素编码，失败只是省略 TIFF）。
