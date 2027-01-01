@@ -113,11 +113,11 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File qa\e2e-tauri.ps1 `
 - Rust 侧：`cargo test --workspace --offline` → `clip-core` 86 + golden 4 + desktop 5 + macos 纯逻辑 24 + windows 34 = 153 passed，0 failed，2 doc examples ignored；`cargo fmt --all -- --check` 通过。
 - 前端：`npm test` → 2 个文件 15 个测试通过；`npm run build`（tsc + Vite）通过。
 - 旧 C# golden 对照：`tests/golden.rs` 4/4，Rust 编码输出交旧 C# `verify` 19/19 通过（详见 `GOLDEN.md` §5.1）。
-- CI（Windows release exe + macOS universal `.app`/`.dmg`）配置见仓库 `.github/workflows/ci.yml`；其执行结果以提交后的 GitHub Actions run 记录为准。本文件只声明已在本机实际运行过的 Windows E2E 结果；NSIS 安装器未在本次本机验证范围内。
+- **CI 已跑通**：提交 `2dd3cb4` 的 [GitHub Actions run 53074235711](https://github.com/jingzhiz/clipboard-tool/actions/runs/53074235711) 两个 job 均 success：Windows job 通过前端测试/构建、`cargo fmt --check`、`cargo test --workspace`、release exe 构建并上传 artifact；macOS job 通过前端测试、`cargo test -p clip-core`、`cargo test -p clip-platform-macos`，并成功构建 universal `.app` + `.dmg`、上传 artifact。记录见 [`evidence/ci-run-2027-01-01.txt`](evidence/ci-run-2027-01-01.txt)。这只是 CI 编译/打包与逻辑测试结论；macOS 真机交互未因此被验证。
 
 ## 6. 未完成/需用户或后续环境验证的事项
 
-- **macOS 端仍是 Beta**：本机无 Mac，未做真机剪贴板、通知授权、登录项、Dock 隐藏、Gatekeeper 等手测；CI 只能证明 macOS universal 编译/打包（若 CI 跑通）。按 `TEST_PLAN.md` §7 由 Mac 同事签收前，不应宣称 macOS 正式可用。
+- **macOS 端仍是 Beta**：本机无 Mac，未做真机剪贴板、通知授权、登录项、Dock 隐藏、Gatekeeper 等手测；CI 已证明 macOS universal 编译/打包与纯逻辑测试通过，但不证明真机交互。按 `TEST_PLAN.md` §7 由 Mac 同事签收前，不应宣称 macOS 正式可用。
 - NSIS 安装包已本地构建成功，但安装/首次启动/卸载、SmartScreen 提示与代码签名尚未验证（也未由本脚本覆盖）；自启动、单实例、托盘菜单、设置 UI 视觉同样不在脚本范围，设置 UI 已有原型/截图与纯逻辑单测，未做真实 GUI 自动点击回归。
 - 真实跨网文本通道的截断/丢块/合并不在本脚本范围（E2E 直接写剪贴板）；R-T1/S-C1 只验证协议层多块与约 300 ms 节奏。大文件 128 MiB 边界、128 块上限仅单测/伪造声明，不替代真实大文件 E2E。
 - 若用于发布证据，请保留 CI run URL、产物 SHA-256、运行 OS 版本与测试签字；不要把一次 `-SkipIfMissing` 的 exit 0 当通过。

@@ -1,6 +1,6 @@
 # C# 协议 Golden Vectors 与旧→新互操作校验（W1）
 
-> 状态：生成器、夹具、旧 C# 校验器已完成并本地实测；Rust 端消费测试已落地于 `desktop/src-tauri/crates/clip-core/tests/golden.rs`，**2027-01-01 Windows 本地 4/4 通过，Rust 实际输出经旧 C# 校验器 19/19 通过**。macOS 上的执行结果以 CI 记录为准。
+> 状态：生成器、夹具、旧 C# 校验器已完成并本地实测；Rust 端消费测试已落地于 `desktop/src-tauri/crates/clip-core/tests/golden.rs`，**2027-01-01 Windows 本地 4/4 通过，Rust 实际输出经旧 C# 校验器 19/19 通过**。macOS 上 `cargo test -p clip-core` 已在 [GitHub Actions run 53074235711](https://github.com/jingzhiz/clipboard-tool/actions/runs/53074235711) 的 macOS job 通过（记录见 [`evidence/ci-run-2027-01-01.txt`](evidence/ci-run-2027-01-01.txt)）。
 > 基线：`main` / `c08e8886f19276d8e43aada70a337ee0a1342381`。未改动 `src/ClipboardBridge.Core` 的源码，也未为生成夹具注入 deterministic ID。
 
 本文件回答三件事：夹具在哪里、字段代表什么、怎样让旧 C# 验证 Rust 真实输出的信封。

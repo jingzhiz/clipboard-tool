@@ -19,6 +19,7 @@
 - GitHub Actions CI：Windows 运行前端测试/构建、Rust 格式检查与工作区测试、构建 release exe；macOS runner 运行核心/平台单测并构建 universal `.app` + `.dmg`（Beta，未签名）。真实剪贴板 E2E 只在交互式 Windows 桌面本地/验收机执行。
 - Windows 真桌面 E2E 证据：debug 与 release 可执行文件均以隔离数据目录全开 9/9 通过（旧 C# golden 交叉校验、文件/图片/多块收发与原生剪贴板恢复），报告收录于 `docs/tauri/evidence/`。
 - Windows NSIS 安装包（含离线 WebView2，未签名）已用 `tauri build --bundles nsis` 成功构建；安装/卸载与签名尚需干净验收机手测。
+- GitHub Actions CI 在提交 `2dd3cb4` 上双 job 通过：Windows 前端/格式/工作区测试 + release exe artifact，macOS 前端/核心与平台单测 + universal `.app`/`.dmg` artifact。
 
 ### Changed
 

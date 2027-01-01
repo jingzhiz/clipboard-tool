@@ -1,0 +1,33 @@
+ClipboardBridge GitHub Actions CI 记录
+Repository=https://github.com/jingzhiz/clipboard-tool
+Commit=2dd3cb43d4f63121496ac9f5480d72c63589c61f (main)
+Workflow=ci
+Run=https://github.com/jingzhiz/clipboard-tool/actions/runs/53074235711 (run_number=2)
+Trigger=push
+Result=completed/success (both jobs), updated 2027-01-01T02:23:37Z
+
+Windows job: success (2027-01-01T02:13:06Z -> 02:21:17Z)
+  runs-on=windows-latest
+  Frontend unit tests=success
+  Frontend typecheck + production build=success
+  Rust format check=success
+  Rust workspace tests (incl. C# golden fixtures)=success
+  Build Windows release executable=success
+  Record executable hash=success
+  Upload clipboardbridge-windows-release=success
+  Artifact id=18376011094 bytes=4433742 digest=sha256:d62d815e01d2a04ea1ffebc6b74782414f8f8a0469dc3e58ba57c80e10cafb7e
+
+macOS job: success (2027-01-01T02:13:07Z -> 02:23:37Z)
+  runs-on=macos-latest (uses GitHub-maintained latest label; macos-14 was rejected as retired)
+  Frontend unit tests=success
+  Core and macOS pure-logic tests=success
+  Build universal .app and .dmg=success
+  Record bundle outputs and hashes=success
+  Upload clipboardbridge-macos-universal=success
+  Artifact id=18376250047 bytes=8470722 digest=sha256:71d3c3ac35f107ebe64ca4daf3bf302bb950005551efe19e76a5f42909c2ad6d
+
+Notes:
+  - Artifact id/bytes are from GET /repos/jingzhiz/clipboard-tool/actions/runs/53074235711/artifacts; digest is the artifact zip digest reported by GitHub.
+  - Anonymous artifact download requires GitHub authentication and was not performed locally; CI step logs/status are from the public REST API.
+  - macOS CI 证明 universal .app/.dmg 编译与打包成功，不证明真机剪贴板、通知、Gatekeeper 手测通过；本机仍未做 macOS 真机验收。
+  - Earlier run 53074155912 at 4d4354e was cancelled because label macos-14 resolved to unsupported configuration macos-14-arm64-us-default; commit 2dd3cb4 switched the matrix entry to macos-latest.
