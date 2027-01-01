@@ -216,6 +216,6 @@ assert_eq!(out.payload, pkg.payload);
 ## 4. 测试与契约基线
 
 - `cargo test -p clip-core`：库内 86 个单测 + `tests/golden.rs` 4 个 golden 集成测试；本次 Windows 本地 0 failed、0 warning（清理 3 个 dead_code 后）。golden 细节与严格化差异见 `GOLDEN.md` §5.1。
-- `cargo test --workspace`（Windows host）：`clip-core` 86 + golden 4 + `clip-desktop` 5 + `clip-platform-macos` 24（纯逻辑）+ `clip-platform-windows` 34；2 个文档示例 `ignored`。macOS 目标需在 CI/真机验证。
+- `cargo test --workspace`（Windows host）：`clip-core` 86 + golden 4 + `clip-desktop` 7 + `clip-platform-macos` 24（纯逻辑）+ `clip-platform-windows` 34 = **155 passed**；2 个文档示例 `ignored`。macOS 目标需在 CI/真机验证。
 - `qa/e2e-tauri.ps1`：真实 Windows 桌面 E2E，覆盖发送/接收、分块、图片、文件，并通过 `clip-core` 的 `qa_oracle` 示例完成 V2 协议往返核对；使用说明与最近一次结果见 `E2E_TAURI.md`。
 - 协议/设置字段/UI 行为分别以 `PRD.md`、`TECH_PLAN.md`、`APP_IPC.md`、`UI_DESIGN.md`、`TEST_PLAN.md` 为准（设计文档中的旧实现路径为历史背景，当前代码仅在 `desktop/`）；实现与旧协议有意的安全收紧仅在 `GOLDEN.md` §5.1 登记，不静默修改 golden。

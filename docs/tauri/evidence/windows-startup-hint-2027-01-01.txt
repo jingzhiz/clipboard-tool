@@ -1,0 +1,74 @@
+ClipboardBridge V2 — Windows startup / mode-switch feedback smoke evidence
+Date: 2027-01-01 (Asia/Shanghai)
+Host: Windows 11 Home China 10.0.26300 x64, interactive desktop, Windows PowerShell 5.1
+
+Build under test
+  Command: cd desktop && npm run release:build  (tsc + vite build + Tauri CLI release + NSIS + collect-release)
+  Result: exit 0; release exe 13,221,376 bytes
+  release\clipboardbridge.exe SHA-256:
+    b48e50c9842274535b2d10c37ffb0a6fab61be8ac2068751c8dc407e7d2c0d0d
+  release\ClipboardBridge_2.0.0_x64-setup.exe 302,164,077 bytes, SHA-256:
+    6f3c0bb0fc2160046ffa03740a8c29d0d4f6e4cfebe2b033c980cbacc5466f47
+  The exe was copied byte-for-byte to %LOCALAPPDATA%\ClipboardBridgeE2E\bin\clipboardbridge.exe
+  (workspace copies carry the DSH sandbox Low integrity label and are blocked at launch).
+  Tests used isolated CLIPBOARD_BRIDGE_DATA directories; no Vite server was running (static release assets).
+  App: ClipboardBridge 2.0.0, Windows plugin.
+
+1) Normal manual launch: startup hint (isolated data .tools\tmp\hint-cdp2, pid 7840)
+  Log (logs\bridge.log):
+    13:56:45.833 [INFO] app: ClipboardBridge 2.0.0 starting (platform=windows, pid=7840)
+    13:56:45.840 [INFO] app: settings loaded (mode=receiver, autoStart=false)
+    13:56:47.148 [INFO] app: setup complete
+    13:56:47.161 [INFO] actor: actor loop started
+    13:56:47.197 [INFO] toast: toast shown token=1 level=Info duration_ms=3000
+  Screenshot taken ~2.0 s after launch shows bottom-right toast:
+    Title: 剪贴桥已启动 · 正在后台运行
+    Body:  接收端（内网）：收到信封后写回剪贴板，Ctrl+V 粘贴｜托盘图标藏在 ^ 里，双击可打开设置
+  Image: windows-startup-hint-2027-01-01.png (1920x1080, SHA-256 33cb08633581a2f7d496f4a254b1a28a50bc17572a26bcf762fe307f256b5f15).
+  WebView2 CDP inspection of the settings page after launch:
+    title="剪贴桥 · 接收端设置", visibility="visible", body includes actual saved settings,
+    no "无法载入设置"/"state not managed" text.
+  This confirms both Rust-side startup races are fixed: the frontend-ready listener is registered
+  before windows are created, and AppCtl is managed before the fast settings webview invokes commands.
+
+2) Mode switch receiver -> sender in the real settings UI (same process/data dir)
+  CDP clicked the "发送端 / 外网 · 复制即打包" mode card.
+  Log:
+    13:57:36.439 [INFO] settings: saved settings revision=2 mode=sender autoStart=false
+    13:57:36.446 [INFO] toast: toast shown token=2 level=Info duration_ms=3000
+  Toast DOM:
+    Title: 已切换到发送端（外网）
+    Body:  复制文件/图片会自动打包成信封
+  settings.json mode="sender"; settings page title became "剪贴桥 · 发送端设置".
+
+3) Mode switch sender -> receiver in the real settings UI (same process/data dir)
+  CDP clicked the "接收端 / 内网 · 自动写回" mode card.
+  Log:
+    13:57:48.498 [INFO] settings: saved settings revision=3 mode=receiver autoStart=false
+    13:57:48.505 [INFO] toast: toast shown token=3 level=Info duration_ms=3000
+  Toast DOM:
+    Title: 已切换到接收端（内网）
+    Body:  收到信封后写回剪贴板，Ctrl+V 粘贴
+  settings.json restored to mode="receiver".
+  Screenshot: windows-mode-switch-2027-01-01.png (1920x1080,
+  SHA-256 3dd6dce05870d2954bd103be5276cbc23244da63d2c313fc98db9ca5107b9826).
+
+4) Logon autostart stays silent (isolated data .tools\tmp\hint-startup, pid 21836, argument --startup)
+  Log:
+    13:58:07.518 [INFO] app: ClipboardBridge 2.0.0 starting (platform=windows, pid=21836)
+    13:58:07.524 [INFO] app: settings loaded (mode=receiver, autoStart=false)
+    13:58:08.443 [INFO] app: setup complete
+    13:58:08.452 [INFO] actor: actor loop started
+  No "toast shown" entry after 4.2 s; toast DOM innerText is empty; screenshot showed no toast.
+
+5) Full real-clipboard E2E on the same staged release exe
+  Command (Windows PowerShell 5.1 STA):
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File qa\e2e-tauri.ps1 ^
+      -Exe %LOCALAPPDATA%\ClipboardBridgeE2E\bin\clipboardbridge.exe ^
+      -DataDir <workspace>\.tools\tmp\e2e-tauri-hint-release -IncludeImage -IncludeChunked -KeepData
+  Report: windows-e2e-release-v2-oracle-2027-01-01.txt
+  GeneratedLocal=2027-01-01 13:59:18 +08:00; Total=9 Passed=9 Failed=0; exit 0.
+  Report SHA-256: 54946594036f688dfdf43d7c006ced5e11f57fdcc889aaca57a3caa48eb977b3
+
+Not covered here: automated GUI clicking (this was a one-off CDP smoke, not part of the E2E script),
+NSIS install/uninstall on a clean machine, macOS real hardware, cross-network cut-through.

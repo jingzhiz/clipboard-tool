@@ -33,6 +33,7 @@ const MAC_POLL_INTERVAL: Duration = Duration::from_millis(300);
 const TOAST_DEFAULT_MS: u32 = 5_000;
 const TOAST_MAX_MS: u32 = 60_000;
 const TOAST_TEXT_MAX_CHARS: usize = 600;
+const MODE_HINT_MS: u32 = 3_000;
 const SHUTDOWN_WAIT: Duration = Duration::from_millis(3_000);
 
 pub enum ActorMsg {
@@ -69,11 +70,21 @@ pub struct AppCtl {
 }
 
 impl AppCtl {
-    pub fn new(tx: Sender<ActorMsg>, join: JoinHandle<()>) -> Self {
+    /// Managed state must exist before any webview is created: a fast first window can invoke
+    /// commands while `setup` is still running. The actor thread handle is attached shortly
+    /// afterwards with [`AppCtl::set_join`].
+    pub fn new(tx: Sender<ActorMsg>) -> Self {
         Self {
             tx,
             quit: AtomicBool::new(false),
-            join: Mutex::new(Some(join)),
+            join: Mutex::new(None),
+        }
+    }
+
+    pub fn set_join(&self, join: JoinHandle<()>) {
+        match self.join.lock() {
+            Ok(mut guard) => *guard = Some(join),
+            Err(poisoned) => *poisoned.into_inner() = Some(join),
         }
     }
 
@@ -149,13 +160,16 @@ pub fn spawn_actor(
     store: SettingsStore,
     settings: AppSettings,
     bundle: PlatformBundle,
+    show_startup_hint: bool,
 ) -> JoinHandle<()> {
     thread::Builder::new()
         .name("clip-actor".to_string())
-        .spawn(move || match Actor::new(app, tx, store, settings, bundle) {
-            Ok(actor) => actor.run(rx),
-            Err(e) => logging::error("actor", &format!("actor init failed: {e}")),
-        })
+        .spawn(
+            move || match Actor::new(app, tx, store, settings, bundle, show_startup_hint) {
+                Ok(actor) => actor.run(rx),
+                Err(e) => logging::error("actor", &format!("actor init failed: {e}")),
+            },
+        )
         .expect("failed to spawn clip-actor thread")
 }
 
@@ -186,6 +200,7 @@ struct Actor {
     current_progress: Option<ReceiveProgress>,
     progress_dismissed_id: Option<String>,
     send_progress: Option<SendProgress>,
+    startup_hint_pending: bool,
 }
 
 impl Actor {
@@ -195,6 +210,7 @@ impl Actor {
         store: SettingsStore,
         settings: AppSettings,
         bundle: PlatformBundle,
+        show_startup_hint: bool,
     ) -> Result<Self, String> {
         let notification_status: String = if cfg!(target_os = "macos") {
             // TODO(mac): UNUserNotificationCenter authorization status is not wired in this
@@ -283,6 +299,7 @@ impl Actor {
             current_progress: None,
             progress_dismissed_id: None,
             send_progress: None,
+            startup_hint_pending: show_startup_hint,
         };
         actor.refresh_tray();
         actor.emit_settings_and_state();
@@ -609,6 +626,9 @@ impl Actor {
                 );
                 self.refresh_tray();
                 self.emit_settings_and_state();
+                if mode_changed {
+                    self.show_mode_switch_hint();
+                }
                 SaveOutcome::ok(self.settings_view())
             }
             Err(e) => {
@@ -675,6 +695,7 @@ impl Actor {
     fn on_frontend_ready(&mut self, window: &str) {
         match window {
             "toast" => {
+                let startup_hint = std::mem::take(&mut self.startup_hint_pending);
                 let live = self
                     .toast_deadline
                     .map(|deadline| Instant::now() < deadline)
@@ -684,6 +705,12 @@ impl Actor {
                         windows::show_toast(&self.app);
                         self.emit("toast", payload);
                     }
+                } else if startup_hint {
+                    // The toast webview is ready now; show the startup hint after listeners are
+                    // attached so it cannot be lost during startup. A real live toast (for
+                    // example from the first clipboard read) takes priority over the hint.
+                    let text = startup_hint_text(&self.settings);
+                    self.show_toast(ToastLevel::Info, text, MODE_HINT_MS);
                 }
             }
             "progress" => {
@@ -782,6 +809,11 @@ impl Actor {
         );
     }
 
+    fn show_mode_switch_hint(&mut self) {
+        let text = mode_switch_hint_text(&self.settings);
+        self.show_toast(ToastLevel::Info, text, MODE_HINT_MS);
+    }
+
     fn refresh_tray(&mut self) {
         let state = tray::TrayMenuState {
             mode: self.settings.mode.clone(),
@@ -853,6 +885,65 @@ fn clip_text(text: &str, max_chars: usize) -> String {
     out
 }
 
+/// Keyboard-paste wording for the current platform's toast hint.
+fn paste_shortcut() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "⌘V"
+    } else {
+        "Ctrl+V"
+    }
+}
+
+/// How to find and open the resident entry from the startup hint.
+fn tray_hint() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "点菜单栏图标，在菜单中选择“设置…”"
+    } else {
+        "托盘图标藏在 ^ 里，双击可打开设置"
+    }
+}
+
+/// Short sentence describing what the current mode does. When both automatic packing switches
+/// are off, a sender must not claim that copying will automatically pack anything.
+fn mode_capability_text(settings: &AppSettings) -> String {
+    if settings.mode == clip_core::MODE_SENDER {
+        match (settings.auto_pack_files, settings.auto_pack_images) {
+            (true, true) => "复制文件/图片会自动打包成信封".to_string(),
+            (true, false) => "复制文件/文件夹会自动打包成信封".to_string(),
+            (false, true) => "复制图片/截图会自动打包成信封".to_string(),
+            (false, false) => "自动打包已关闭，可在设置中开启".to_string(),
+        }
+    } else {
+        format!("收到信封后写回剪贴板，{} 粘贴", paste_shortcut())
+    }
+}
+
+/// Initial toast text after a user-initiated launch (never for `--startup`). The first segment
+/// becomes the toast title; the rest is rendered as the body.
+fn startup_hint_text(settings: &AppSettings) -> String {
+    let mode_label = if settings.mode == clip_core::MODE_SENDER {
+        "发送端（外网）"
+    } else {
+        "接收端（内网）"
+    };
+    format!(
+        "剪贴桥已启动 · 正在后台运行｜{}：{}｜{}",
+        mode_label,
+        mode_capability_text(settings),
+        tray_hint()
+    )
+}
+
+/// Toast text after the user switches mode from the tray or settings window.
+fn mode_switch_hint_text(settings: &AppSettings) -> String {
+    let label = if settings.mode == clip_core::MODE_SENDER {
+        "已切换到发送端（外网）"
+    } else {
+        "已切换到接收端（内网）"
+    };
+    format!("{}｜{}", label, mode_capability_text(settings))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -863,5 +954,47 @@ mod tests {
         assert_eq!(s.chars().count(), 10);
         assert!(s.ends_with('…'));
         assert_eq!(clip_text("short", 10), "short");
+    }
+
+    #[test]
+    fn startup_hint_matches_mode_and_enabled_pack_types() {
+        let mut settings = AppSettings::default();
+        let receiver = startup_hint_text(&settings);
+        assert!(receiver.starts_with("剪贴桥已启动 · 正在后台运行｜"));
+        assert!(receiver.contains("接收端（内网）"));
+        assert!(receiver.contains(paste_shortcut()));
+        assert!(receiver.contains(tray_hint()));
+
+        settings.mode = clip_core::MODE_SENDER.to_string();
+        assert!(startup_hint_text(&settings).contains("复制文件/图片会自动打包"));
+
+        settings.auto_pack_images = false;
+        let files_only = startup_hint_text(&settings);
+        assert!(files_only.contains("复制文件/文件夹会自动打包"));
+        assert!(!files_only.contains("图片"));
+
+        settings.auto_pack_files = false;
+        settings.auto_pack_images = true;
+        let images_only = startup_hint_text(&settings);
+        assert!(images_only.contains("复制图片/截图会自动打包"));
+        assert!(!images_only.contains("文件"));
+
+        settings.auto_pack_images = false;
+        let disabled = startup_hint_text(&settings);
+        assert!(disabled.contains("自动打包已关闭"));
+        assert!(!disabled.contains("自动打包成信封"));
+    }
+
+    #[test]
+    fn mode_switch_hint_names_the_new_mode_and_action() {
+        let mut settings = AppSettings::default();
+        let receiver = mode_switch_hint_text(&settings);
+        assert!(receiver.starts_with("已切换到接收端（内网）｜"));
+        assert!(receiver.contains(paste_shortcut()));
+
+        settings.mode = clip_core::MODE_SENDER.to_string();
+        let sender = mode_switch_hint_text(&settings);
+        assert!(sender.starts_with("已切换到发送端（外网）｜"));
+        assert!(sender.contains("复制文件/图片会自动打包"));
     }
 }

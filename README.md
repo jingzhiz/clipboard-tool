@@ -15,6 +15,7 @@
 - 含可执行文件等风险扩展名的文件包只保存、不写回（可在设置里允许）。
 - 图片编码可选 **自动 / PNG / JPEG**，可设 JPEG 质量与最大边长。
 - **即改即存**的设置窗口：900×640、左侧分类、发送端与接收端同高切换；无「确定 / 取消」，保存失败自动回滚。
+- **启动有反馈**：普通手动启动后右下角弹出约 3 秒模式提示（当前为发送端/接收端、能做什么、托盘点哪里打开设置）；登录自启 `--startup` 保持静默；托盘或设置里切换模式成功后也会提示新模式的用途。
 - 开机自启、单实例（再次启动唤起设置窗）、接收文件保留期清理、日志轮转。
 - 保持 `@@XCB1|` 文本信封协议兼容（用于与 1.0.0 等既有实现互通）。
 
@@ -83,7 +84,11 @@ npm run tauri build   # 构建发布产物（先落在 desktop/src-tauri/target/
 npm run release:collect  # 将成品同步到仓库根目录 release/
 ```
 
-Windows 本机构建后，执行 `npm run release:collect` 会把可直接运行的 `clipboardbridge.exe`、NSIS 安装包 `ClipboardBridge_<版本>_x64-setup.exe` 和 `SHA256SUMS.txt` 复制到仓库根目录的 `release/`；也可用 `npm run release:build` 一步完成构建并收集。`release/` 是本地生成的成品目录，已在 `.gitignore` 中忽略，不提交 Git。原始构建输出仍保留在 `desktop/src-tauri/target/release/`；只构建可执行文件可用 `cargo build --release -p clip-desktop`。macOS 的 `.app` / `.dmg` 由 `.github/workflows/ci.yml` 在 macOS runner 上以 universal 目标构建（当前未在真机验证，Beta）。
+Windows 本机构建后，执行 `npm run release:collect` 会把可直接运行的 `clipboardbridge.exe`、NSIS 安装包 `ClipboardBridge_<版本>_x64-setup.exe` 和 `SHA256SUMS.txt` 复制到仓库根目录的 `release/`；也可用 `npm run release:build` 一步完成构建并收集。`release/` 是本地生成的成品目录，已在 `.gitignore` 中忽略，不提交 Git。原始构建输出仍保留在 `desktop/src-tauri/target/release/`。
+
+> **发布构建必须启用 Tauri 的自定义协议**：请使用 `npm run tauri build` / `npm run release:build`，或显式执行 `cargo build --release -p clip-desktop --features tauri/custom-protocol`。直接 `cargo build --release` 未启用该特性，产物会去加载开发服务器 `http://127.0.0.1:1420`，只能在 Vite 开发服务运行时使用，不是可分发版本。`npm run tauri dev` 与普通 debug 构建同样依赖 Vite 开发服务。
+
+macOS 的 `.app` / `.dmg` 由 `.github/workflows/ci.yml` 在 macOS runner 上以 universal 目标构建（当前未在真机验证，Beta）。
 
 常用测试命令：
 

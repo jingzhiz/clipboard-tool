@@ -59,7 +59,8 @@ jobs:
         working-directory: desktop/src-tauri
 
       - name: Build Windows release executable
-        run: cargo build --release -p clip-desktop
+        # 显式启用 custom-protocol：否则产物会加载 devUrl，而不是内嵌的前端 dist。
+        run: cargo build --release -p clip-desktop --features tauri/custom-protocol
         working-directory: desktop/src-tauri
 
       - name: Record executable hash

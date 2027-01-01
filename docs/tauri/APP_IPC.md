@@ -21,7 +21,7 @@
 - `toast` 窗口是**点击穿透**的：页面里可画的「关闭」按钮不可点击（TECH_PLAN §4.2 要求），toast 的消失只由 Rust 的 `durationMs` 定时或新 toast 覆盖控制。
 - `progress` 窗口不抢焦点；页面「收起 ×」→ `invoke("dismiss_progress")`。收起后**同一传输 id 的后续进度不再重新弹窗**（后台继续接收），直到新 id 或进度清空。
 - 窗口创建、显示/隐藏、定位、托盘 tooltip 全在 Rust 侧；前端不需要 `window` 权限（`capabilities/default.json` 只给 `core:default` + `core:event:default`）。
-- **就绪握手 `frontend-ready`（前端 → Rust，经 `emit("frontend-ready", { window: "settings" | "progress" | "toast" })`）**：前端注册完 `listen` 之后必须发一次。actor 收到后：`settings` → 重发 `settings` + `state-changed`；`progress` → 若当前有未收起的进度则 `show` 进度窗并重发 `receive-progress`；`toast` → 若当前 toast 仍在其 `durationMs` 内则 `show` toast 窗并重发 `toast`。用于兜住「事件早于前端监听」的启动竞态。
+- **就绪握手 `frontend-ready`（前端 → Rust，经 `emit("frontend-ready", { window: "settings" | "progress" | "toast" })`）**：前端注册完 `listen` 之后必须发一次。Rust 在 **创建任何 webview 之前**注册该监听，并在同一阶段 `manage(AppCtl)`（actor 线程随后启动，早期命令请求先在通道排队），确保隐藏窗口快速初始化时既不会丢掉首次握手，也不会遇到 `get_settings` 的 `state not managed`。actor 收到后：`settings` → 重发 `settings` + `state-changed`；`progress` → 若当前有未收起的进度则 `show` 进度窗并重发 `receive-progress`；`toast` → 若当前 toast 仍在其 `durationMs` 内则 `show` toast 窗并重发 `toast`；若没有仍有效的实时 toast 且存在待显示的启动提示，则显示启动提示（3 s）。用于兜住「事件早于前端监听」的启动竞态。
 
 ## 2. IPC 命令（`invoke`，Tauri 2 默认把 Rust 参数名的 snake_case 映射为 JS **camelCase**）
 
@@ -99,7 +99,7 @@ interface SaveOutcome {
 2. 归一化（夹取/非法枚举回落）；若归一化后与当前设置完全一致 → `ok:true`，当前 `view`（revision 不变、不落盘、不 emit）。
 3. 若 `autoStart` 变化：先调 autostart 插件 enable/disable；失败 → 不写盘、不改状态，查一次实际 `autostartEffective`，返回 `ok:false, error.code="autostart_failed"` + 旧设置权威 view。
 4. 原子写 `settings.json`；失败 → 回滚 autostart（按旧设置重新 enable/disable），保留旧 settings，返回 `ok:false, error.code="save_failed"` + 权威 view（含回滚后的实际 `autostartEffective`）。
-5. 成功才提交：`revision+1`、更新托盘/菜单/窗口、取消/清理受影响的进行中任务（模式变化取消发送并收起进度）、必要时 `cleanup_old_received(true)`；随后 `emit("settings", SettingsView)` 与 `emit("state-changed", RuntimeView)`。
+5. 成功才提交：`revision+1`、更新托盘/菜单/窗口、取消/清理受影响的进行中任务（模式变化取消发送并收起进度）、必要时 `cleanup_old_received(true)`；随后 `emit("settings", SettingsView)` 与 `emit("state-changed", RuntimeView)`。若 `mode` 实际变化，额外发出 3 s 的 Info toast：标题为「已切换到发送端（外网）/已切换到接收端（内网）」，正文按新模式的自动打包开关或接收写回能力生成。
 6. 前端单飞串行 + latest-pending（见 TECH_PLAN §4.4）：失败/conflict 一律以 `outcome.view.settings` 回填表单。
 7. 错误码：`conflict`、`autostart_failed`、`save_failed`、`invalid_settings`（设置 JSON 缺失/类型错误/解析失败）、`internal`（actor 超时/已退出等）。
 8. 会取消/清理进行中任务的白名单：`mode` 改变、`autoPackFiles`、`autoPackImages`、`chunkingEnabled`、`textOnlyClipboardWrite` 任一变化 → `sender.cancel()` 并清空发送进度/tooltip；`mode` 改变另外收起进度窗并清空接收进度。`receiveRetentionDays` 改变 → `receiver.cleanup_old_received(true)`。成功保存后总是重建托盘菜单、更新 tooltip、emit `settings` 与 `state-changed`。
@@ -114,8 +114,8 @@ interface SaveOutcome {
 | `send-progress` | `{ visible: true, name: string, index: number, total: number } \| { visible: false }` | 发送进度变化；`hidden` 只含 `visible:false` |
 | `receive-progress` | `{ visible: true, id, name, received, total, missing: number[], stalled: boolean } \| { visible: false }` | 接收进度/停滞状态变化；`hidden` 只含 `visible:false`；`dismiss_progress` 后也会 emit `{visible:false}` |
 | `receive-completed` | `{ id, name, kind: "files"\|"image"\|"text", saved, restored }`（`CompletedSummary`） | 引擎 `ReceiveCompleted` 时（不保证含正文/路径） |
-| `toast` | `{ token: number, kind: "sender" \| "receiver", level: ToastLevel, text: string, durationMs: number }` | 收到 `EngineEvent::Toast` 时；`kind` 为当前工作模式，`token` 单调递增用于 `dismiss_toast` 的竞态保护；`durationMs` 后 Rust 隐藏 toast 窗口 |
-| `frontend-ready`（前端 → Rust） | `{ window: "settings" \| "progress" \| "toast" }` | 前端监听器挂载完成；Rust 见 §1 握手说明 |
+| `toast` | `{ token: number, kind: "sender" \| "receiver", level: ToastLevel, text: string, durationMs: number }` | 收到 `EngineEvent::Toast`、手动启动提示或模式切换提示时；`kind` 为当前工作模式，`token` 单调递增用于 `dismiss_toast` 的竞态保护；`durationMs` 后 Rust 隐藏 toast 窗口 |
+| `frontend-ready`（前端 → Rust） | `{ window: "settings" \| "progress" \| "toast" }` | 前端监听器挂载完成；Rust 在创建窗口前监听，见 §1 握手说明 |
 
 说明：
 
@@ -144,7 +144,7 @@ interface SaveOutcome {
 - **单实例**：`tauri-plugin-single-instance`（最先注册）。第二实例 argv 含 `--startup` → 静默忽略；否则首实例显示并聚焦设置窗。随后第二实例退出。
 - **自启**：`tauri-plugin-autostart`，参数 `--startup`，app 名 `ClipboardBridge`。启动同步：`settings.autoStart == true` → `enable()`（重写为当前 exe）；`false` 且 `is_enabled()` → `disable()`；失败只记日志不改 settings，`autostartEffective` 反映实际值。保存时仅 `autoStart` 变化才调插件（见 §2.2）。
 - **退出**：`RunEvent::ExitRequested` 且非显式 quit 时 `api.prevent_exit()`；托盘「关闭剪贴桥（退出）」置 quit 标志并 `app.exit(0)`；`RunEvent::Exit` 中向 actor 发 Shutdown（队列 FIFO，先做完在途命令）并 join，停下 Windows 平台 worker（`WindowsClipboard::shutdown()`）、释放两个引擎与设置句柄，日志每行即时 flush。
-- **`--startup`** 参数只用于自启静默（不主动显示设置窗）；app 启动本身不显示任何窗口，只进托盘。
+- **普通启动反馈**：除 `--startup` 外的手动启动会设置一次性 `startup_hint_pending`；toast 前端就绪后，若没有正在显示的实时 toast，则由 actor 显示约 3 s 的启动提示（`剪贴桥已启动 · 正在后台运行｜<当前模式>：<能力>｜<托盘入口与粘贴快捷键>`），之后只驻留托盘。`--startup` 登录自启完全不显示设置窗或 toast；已有实例收到普通第二实例仍只打开设置窗，不重复显示启动提示。
 
 ## 6. 路径 / 日志 / 通知
 
@@ -158,4 +158,4 @@ interface SaveOutcome {
 - [x] clip-core API 见 [`DEV_API.md`](DEV_API.md)（2027-01-01 对齐源码）；actor 封装在 `actor.rs`，若 core 导出名变化只改适配层。
 - [ ] macOS（beta，未真机编译/验证）：`MacClipboard` dispatcher 注入、300 ms `change_count` 轮询已接入；UNUserNotificationCenter 系统通知未集成（降级 toast 窗，`notificationStatus="unknown"`）；`Info.plist` LSUIElement / 无 Dock 图标未接线。
 - [ ] 托盘菜单「粘贴最近接收」只反映**本次进程内**的完整接收记录（`receiver.has_completed()`），重启后为禁用；「重发上一个文件」反映 `sender.has_last_job()`，发送中禁用。
-- [ ] 前端可自行用 `get_settings`/`get_state` 在 mount 时同步，并发送 `frontend-ready` 兜底。
+- [x] 前端在 mount 时自行用 `get_settings`/`get_state` 同步，并在监听器挂载后发送 `frontend-ready`；Rust 在创建窗口前订阅该握手，启动提示与最新 live toast 重放不再受首次 emit 竞态影响。

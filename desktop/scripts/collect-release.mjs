@@ -25,7 +25,8 @@ const exeName = 'clipboardbridge.exe';
 const exeSource = join(targetDir, exeName);
 if (!existsSync(exeSource)) {
   console.error(`找不到 Windows release 可执行文件：${exeSource}`);
-  console.error('请先构建：在 desktop 下运行 npm run tauri build（或仅构建 exe：cargo build --release -p clip-desktop）。');
+  console.error('请先构建：在 desktop 下运行 npm run tauri build（或 npm run release:build）。');
+  console.error('不要用裸 cargo build --release：未启用 tauri/custom-protocol 的产物会加载 devUrl，不能独立分发。');
   process.exit(1);
 }
 

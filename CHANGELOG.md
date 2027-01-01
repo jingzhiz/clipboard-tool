@@ -14,6 +14,8 @@
 - 设置文件损坏时先备份再回退默认；首次迁移前备份旧 `settings.json`。
 - 冻结协议 golden 向量与 4 项 Rust golden 集成测试：夹具位于 `desktop/src-tauri/crates/clip-core/tests/fixtures/`，来自 1.0.0 旧实现的真实输出，用于长期兼容性回归。
 - 第二次启动改为唤起已运行实例并打开设置窗口（不再弹「已在运行」提示框）。
+- 普通手动启动后右下角显示约 3 秒模式提示：标明当前发送端/接收端、按实际自动打包开关说明能力、Ctrl+V/⌘V 与托盘入口；托盘或设置切换模式成功后提示新模式的用途与能力。`--startup` 登录自启保持静默，已有真实 toast 显示时优先保留真实通知。
+- 壳层新增启动/模式切换提示文案单测（`clip-desktop` 5 → 7 项，工作区共 155 项）：覆盖接收端粘贴快捷键、发送端文件/图片开关四种组合、关闭自动打包时不虚假承诺，以及模式切换文案。
 - 开发文档：[`docs/tauri/DEV_API.md`](docs/tauri/DEV_API.md)（核心 API / 平台 trait）与 [`docs/tauri/E2E_TAURI.md`](docs/tauri/E2E_TAURI.md)（Windows 真桌面 E2E 用法与结果）。
 - 测试：前端 Vitest 15 项纯逻辑单测；`clip-core` 单测扩充到 86 项并新增 4 项 C# golden 集成测试；平台纯逻辑单测共 58 项。
 - GitHub Actions CI：Windows 运行前端测试/构建、Rust 格式检查与工作区测试、构建 release exe；macOS runner 运行核心/平台单测并构建 universal `.app` + `.dmg`（Beta，未签名）。真实剪贴板 E2E 只在交互式 Windows 桌面本地/验收机执行。
@@ -39,6 +41,8 @@
 - 富文本预扫描不再把 WinForms/OLE 自动附带的 `DataObject` + `Ole Private Data` 包装误判为富文本/Office 内容，并补齐 `Art::`、`Microsoft Office` 前缀识别；修复截图/位图与纯文本被错误跳过自动打包的问题。
 - 设置 JSON 解析兼容 0/1 布尔数值与无小数整数值浮点；toast 字节数格式化改为与 .NET 自定义格式一致的 half-away-from-zero 舍入；图片文件名净化避开保留设备名与扩展名伪装。
 - 修复 Rust 测试夹具中的误断言并补齐 ZIP 重名覆盖、符号链接条目、base64url 尾比特与组装边界用例；清理 3 个 dead_code 编译警告。
+- 修复启动初始化竞态：把 Rust 侧 `frontend-ready` 监听与 `AppCtl` 托管状态都提前到创建 webview 之前（actor 线程随后启动，早期 IPC 请求在通道内排队），避免 toast 窗口就绪过早导致启动提示/「最新 live toast 重放」丢失，以及设置窗刚加载时 `get_settings` 报 `state not managed for field ctl`。已在无 Vite 开发服务的正式静态 release 上实测。
+- 修复 Windows 发布构建未启用 `tauri/custom-protocol` 的问题：本地文档/收集脚本改以 Tauri CLI 或显式特性构建；CI 的 Windows release exe 构建同步加 `--features tauri/custom-protocol`，避免产出依赖 Vite 开发服务器的 exe。
 
 ### Removed
 

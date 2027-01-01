@@ -74,21 +74,15 @@ pub fn run() {
                 ),
             );
 
-            // All windows are created from Rust, hidden initially; no main window exists.
-            windows::create_all(&handle).map_err(std::io::Error::other)?;
-
-            // Engine actor (owns engines, settings and platform handles).
+            // Engine actor channel. Subscribe to the webviews' `frontend-ready` handshake
+            // before creating any window: a hidden toast window can finish loading very
+            // quickly, and its first emit must not race the listener registration (the
+            // startup hint and the "latest live toast" replay both depend on it).
             let (tx, rx) = mpsc::channel::<ActorMsg>();
-            let bundle =
-                actor::create_platform(&handle, tx.clone()).map_err(std::io::Error::other)?;
-            let join = actor::spawn_actor(handle.clone(), tx.clone(), rx, store, settings, bundle);
-            app.manage(AppCtl::new(tx.clone(), join));
-
-            // Tray icon + native menu.
-            tray::create(&handle, tx.clone()).map_err(std::io::Error::other)?;
-
-            // Webviews emit `frontend-ready` after their event listeners are attached; the
-            // actor then re-emits the latest live toast / progress (or settings + state).
+            // Commands may arrive as soon as the first webview starts loading. Register the
+            // managed state before creating windows; pending requests simply queue on `tx`
+            // until the actor thread starts a few lines below.
+            app.manage(AppCtl::new(tx.clone()));
             {
                 let tx = tx.clone();
                 app.listen("frontend-ready", move |event| {
@@ -106,6 +100,29 @@ pub fn run() {
                     }
                 });
             }
+
+            // All windows are created from Rust, hidden initially; no main window exists.
+            windows::create_all(&handle).map_err(std::io::Error::other)?;
+
+            // Engine actor (owns engines, settings and platform handles).
+            let bundle =
+                actor::create_platform(&handle, tx.clone()).map_err(std::io::Error::other)?;
+            // A normal launch is user-initiated and gets a startup hint; logon autostart
+            // (`--startup`) stays silent. The second-instance callback above handles re-launch.
+            let manual_launch = !std::env::args_os().any(|arg| arg == "--startup");
+            let join = actor::spawn_actor(
+                handle.clone(),
+                tx.clone(),
+                rx,
+                store,
+                settings,
+                bundle,
+                manual_launch,
+            );
+            app.state::<AppCtl>().set_join(join);
+
+            // Tray icon + native menu.
+            tray::create(&handle, tx.clone()).map_err(std::io::Error::other)?;
 
             // Tray exists now: let the actor paint the real mode/tooltip/menu state.
             let _ = tx.send(ActorMsg::RefreshTray);

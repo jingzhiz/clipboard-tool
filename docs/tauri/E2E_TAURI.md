@@ -1,6 +1,6 @@
 # Tauri V2 Windows 真剪贴板 E2E（`qa/e2e-tauri.ps1`）
 
-> 更新：2027-01-01（V2-only 仓库清理后）。本文说明真实桌面 E2E 的前置条件、用法、覆盖矩阵与最近实测。静态设计/测试优先级见 [`TEST_PLAN.md`](TEST_PLAN.md)，冻结协议向量回归见 [`GOLDEN.md`](GOLDEN.md)。
+> 更新：2027-01-01（V2-only 仓库清理、启动/切换提示修复后）。本文说明真实桌面 E2E 的前置条件、用法、覆盖矩阵与最近实测。静态设计/测试优先级见 [`TEST_PLAN.md`](TEST_PLAN.md)，冻结协议向量回归见 [`GOLDEN.md`](GOLDEN.md)。
 
 ## 1. 它测什么、不测什么
 
@@ -36,9 +36,12 @@ npm test
 npm run build
 cd src-tauri
 cargo test --workspace
-cargo build -p clip-desktop --offline                 # 真实 E2E 用 debug；交付前另测 release
+cargo build -p clip-desktop --offline                 # 真实剪贴板 E2E 可用 debug（默认绑定 devUrl，看界面需 npm run dev）；交付用下方正式 release
+cargo build --release -p clip-desktop --features tauri/custom-protocol   # 或直接 npm run release:build（含内嵌静态资源与 NSIS）
 cargo build -p clip-core --example qa_oracle --offline
 ```
+
+> **发布构建必须启用 `tauri/custom-protocol`**：裸 `cargo build --release` 会保留 `devUrl=http://127.0.0.1:1420`，只能配合 Vite 开发服务，不能作为分发包。请用 `npm run release:build` / `npm run tauri build` 或上面的显式特性命令。
 
 > **当前开发机的特殊限制（已实测）**：本 DSH 沙箱工作区里由工具进程生成的文件带 Windows **Low Mandatory Level** ACL，直接启动工作区内的 `target\debug\clipboardbridge.exe` 会被系统在创建 WebView2 `LocalAppData` 目录时拒绝访问（进程 exit code 101，`WebView2` 初始化失败 `E_UNEXPECTED`）。这不是产品缺陷；将同一 exe 复制到正常的 `%LOCALAPPDATA%` 目录再运行即可，例如：
 >
@@ -106,13 +109,14 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -STA -File qa\e2e-tauri.ps1 `
 ## 5. 最近实测（2027-01-01，V2-only 清理后）
 
 - **仓库状态**：旧 C# 源码/测试/构建脚本/二进制及 `qa/golden` 工具已移除；`qa/e2e-tauri.ps1` 只依赖 Tauri V2 应用 + `clip-core` 的 `qa_oracle` 示例。
-- **构建**：`cargo build -p clip-core --example qa_oracle --offline` 成功；此前完整构建的 release 可执行文件 `target/release/clipboardbridge.exe` 为 13,189,632 B（SHA-256 `28098ac4bbffa86adfd4c594707e808e3d939bd6d24464db924fe3199f8c037c`），复制到 `%LOCALAPPDATA%\ClipboardBridgeE2E\bin\clipboardbridge.exe` 作为被测 exe。
-- **全开 E2E**：Windows PowerShell `5.1.26100.10248`，`-IncludeImage -IncludeChunked -KeepData -StepTimeoutSec 45 -StartupTimeoutSec 60`，报告生成时间 2027-01-01 11:30:56 +08:00，结果 **`Total=9 Passed=9 Failed=0`，exit 0**。摘要：S-F1 `blocks=1 zip=2203B entries=1 coreRoundtrip=OK`；S-F2 `name='2 项' entries=2`；S-I1 `image=jpeg 96x64 payload=3175B`；S-C1 `blocks=3 gapsMs=[342,303] zip=1250332B`；R-T1 `kind=T parts=4 bytes=810`；R-F1/R-F2 `extracted=1/2`；R-I1 `savedFile=...png bytes=619 clipboardBitmap=96x64`。完整报告：[`evidence/windows-e2e-v2-oracle-2027-01-01.txt`](evidence/windows-e2e-v2-oracle-2027-01-01.txt)（SHA-256 `383d4ca6a03e9e54ff1ad5744ef80a46edb7a4bed6d381929f8b452bf719be01`）。传输 ID、时间戳、临时路径随运行变化属正常。
-- **测试**：清理后 `cargo fmt --all -- --check` 与 `cargo test --workspace --offline` 重新通过：`clip-core` 86 + golden 4 + desktop 5 + `clip-platform-macos` 24 + `clip-platform-windows` 34 = **153 passed / 0 failed**，2 个文档示例 ignored；前端 `npm test`（2 文件 15 项）与 `npm run build`（tsc + Vite）重新通过。
+- **构建**：2027-01-01 13:55:31 +08:00 以 `npm run release:build`（tsc + Vite + Tauri CLI + NSIS + collect）重新构建成功，exit 0；正式 release `release/clipboardbridge.exe` 为 13,221,376 B（SHA-256 `b48e50c9842274535b2d10c37ffb0a6fab61be8ac2068751c8dc407e7d2c0d0d`），新 NSIS 安装包 302,164,077 B（SHA-256 `6f3c0bb0fc2160046ffa03740a8c29d0d4f6e4cfebe2b033c980cbacc5466f47`）。将该 exe 原样复制到 `%LOCALAPPDATA%\ClipboardBridgeE2E\bin\clipboardbridge.exe` 作为被测 exe；`qa_oracle.exe` 仍来自 `target\debug\examples\`。此前清理提交的 release 为 13,189,632 B（SHA-256 `28098ac4…037c`），已被本次修复构建取代。
+- **全开 E2E（本轮最终构建）**：Windows PowerShell `5.1`，`-IncludeImage -IncludeChunked -KeepData`，报告 `GeneratedLocal=2027-01-01 13:59:18 +08:00`，结果 **`Total=9 Passed=9 Failed=0`，exit 0**。摘要：S-F1 `blocks=1 zip=2203B entries=1 coreRoundtrip=OK`；S-F2 `name='2 项' entries=2`；S-I1 `image=jpeg 96x64 payload=3175B`；S-C1 `blocks=3 gapsMs=[317,361] zip=1250332B`；R-T1 `kind=T parts=4 bytes=810`；R-F1/R-F2 `extracted=1/2`；R-I1 `savedFile=...png bytes=619 clipboardBitmap=96x64`。完整报告：[`evidence/windows-e2e-release-v2-oracle-2027-01-01.txt`](evidence/windows-e2e-release-v2-oracle-2027-01-01.txt)（SHA-256 `54946594036f688dfdf43d7c006ced5e11f57fdcc889aaca57a3caa48eb977b3`）。传输 ID、时间戳、临时路径随运行变化属正常。
+- **测试**：本轮 `cargo fmt --all -- --check` 与 `cargo test --workspace --offline` 通过：`clip-core` 86 + golden 4 + desktop 7 + `clip-platform-macos` 24 + `clip-platform-windows` 34 = **155 passed / 0 failed**，2 个文档示例 ignored；前端 `npm test`（2 文件 15 项）与 `npm run build`（tsc + Vite）通过。
+- **启动/切换提示真 GUI 冒烟（非脚本自动用例）**：在无 Vite 的正式静态 release + 隔离数据目录上实测，日志显示普通手动启动 `toast shown token=1 duration_ms=3000`，截图右下角提示「剪贴桥已启动 · 正在后台运行」及接收端能力/托盘入口；WebView2 CDP 读到设置页正常载入真实设置，无 `state not managed`。通过真实设置页点击切换到发送端：`saved settings revision=2 mode=sender`、`toast shown token=2`，toast 标题「已切换到发送端（外网）」；再切回接收端：`revision=3 mode=receiver`、`token=3`，标题「已切换到接收端（内网）」。带 `--startup` 启动时日志无任何 `toast shown`、toast DOM 为空且屏幕无提示。完整日志摘录、产物哈希与截图校验见 [`evidence/windows-startup-hint-2027-01-01.txt`](evidence/windows-startup-hint-2027-01-01.txt)；截图：[`windows-startup-hint-2027-01-01.png`](evidence/windows-startup-hint-2027-01-01.png)、[`windows-mode-switch-2027-01-01.png`](evidence/windows-mode-switch-2027-01-01.png)。这是本次发布前的一次性人工/CDP 冒烟，未纳入 E2E 脚本的自动断言。
 - **清理提交 CI**：GitHub Actions run [`53083126802`](https://github.com/jingzhiz/clipboard-tool/actions/runs/53083126802)（run #4）在提交 `1b0aa22` 上为 `completed/success`，Windows、macOS 两个 job 的全部步骤均成功。Windows（16 步）除前端测试/构建、Rust 格式与工作区测试外，也通过 `Build V2 QA oracle example` 并上传 release exe artifact（`clipboardbridge-windows-release`，4,433,741 B，GitHub artifact zip digest `sha256:a1280c1c39de735bdef316044a21a5197d6bf19e0daff7fbe482184e63697c61`）；macOS（13 步）通过前端、核心/平台纯逻辑测试并上传 universal `.app`/`.dmg` artifact（`clipboardbridge-macos-universal`，8,470,716 B，zip digest `sha256:e8e16461445c0a0cd00ab77a22d33151c81218f69ad15fcc88228217f903ebb5`）。记录见 [`evidence/ci-run-2027-01-01-v2-only.txt`](evidence/ci-run-2027-01-01-v2-only.txt)。CI 仍不代替真实剪贴板 E2E、NSIS 安装/卸载或 macOS 真机验收。
 - **环境**：Windows 11 Home China `10.0.26300` (x64)，Windows PowerShell 5.1，Node v24.22.3（仅前端），Rust/Cargo stable（workspace `rust-toolchain.toml`）。
 
-**归档的历史证据（清理前）**：[`evidence/windows-e2e-debug-2027-01-01.txt`](evidence/windows-e2e-debug-2027-01-01.txt) 与 [`evidence/windows-e2e-release-2027-01-01.txt`](evidence/windows-e2e-release-2027-01-01.txt) 记录旧版 E2E（当时发送输出还交给旧 C# `ClipboardBridge.Golden`/`ClipboardBridge.Core` 交叉校验，报告含 `GoldenDll/CoreDll` 与 `csharpGolden=OK`）。它们属于清理前的测试证据，其中的 C# 工具已不在当前仓库、不可原地重跑。`docs/tauri/evidence/windows-nsis-build-2027-01-01.txt` 记录清理前本地 NSIS 构建成功（安装包 302,177,978 B，未签名，未执行安装/卸载）；本次清理没有改动应用源码，未重做 NSIS 构建。macOS 只有 CI 交叉构建与纯逻辑测试结论（清理前 run `53074235711`、`53075617282` 成功；清理后提交的 run `53083126802` 也成功，见上新证据），仍无真机交互验证。
+**归档的历史证据（清理前/清理提交）**：[`evidence/windows-e2e-debug-2027-01-01.txt`](evidence/windows-e2e-debug-2027-01-01.txt) 与 [`evidence/windows-e2e-release-2027-01-01.txt`](evidence/windows-e2e-release-2027-01-01.txt) 记录旧版 E2E（当时发送输出还交给旧 C# `ClipboardBridge.Golden`/`ClipboardBridge.Core` 交叉校验，报告含 `GoldenDll/CoreDll` 与 `csharpGolden=OK`）；[`evidence/windows-e2e-v2-oracle-2027-01-01.txt`](evidence/windows-e2e-v2-oracle-2027-01-01.txt) 记录清理后、启动提示修复前的 9/9。它们属于历史证据，其中 C# 工具已不在当前仓库、不可原地重跑。`evidence/windows-nsis-build-2027-01-01.txt` 记录更早一次本地 NSIS 构建（302,177,978 B）；本轮启动/切换提示修复后已重新正式构建出上面的新 exe 与新 NSIS 安装包，但尚未在干净机器执行安装/卸载。macOS 只有 CI 交叉构建与纯逻辑测试结论（清理前 run `53074235711`、`53075617282` 成功；清理后提交的 run `53083126802` 也成功），仍无真机交互验证。
 
 ## 6. 未完成 / 需后续环境验证
 
