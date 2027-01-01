@@ -79,10 +79,11 @@ cd desktop
 npm install
 
 npm run tauri dev     # 开发模式运行
-npm run tauri build   # 构建发布产物
+npm run tauri build   # 构建发布产物（先落在 desktop/src-tauri/target/release）
+npm run release:collect  # 将成品同步到仓库根目录 release/
 ```
 
-Windows 本机构建产物在 `desktop/src-tauri/target/release/bundle/`（NSIS 安装包）；只构建可执行文件可用 `cargo build --release -p clip-desktop`。macOS 的 `.app` / `.dmg` 由 `.github/workflows/ci.yml` 在 macOS runner 上以 universal 目标构建（当前未在真机验证，Beta）。
+Windows 本机构建后，执行 `npm run release:collect` 会把可直接运行的 `clipboardbridge.exe`、NSIS 安装包 `ClipboardBridge_<版本>_x64-setup.exe` 和 `SHA256SUMS.txt` 复制到仓库根目录的 `release/`；也可用 `npm run release:build` 一步完成构建并收集。`release/` 是本地生成的成品目录，已在 `.gitignore` 中忽略，不提交 Git。原始构建输出仍保留在 `desktop/src-tauri/target/release/`；只构建可执行文件可用 `cargo build --release -p clip-desktop`。macOS 的 `.app` / `.dmg` 由 `.github/workflows/ci.yml` 在 macOS runner 上以 universal 目标构建（当前未在真机验证，Beta）。
 
 常用测试命令：
 

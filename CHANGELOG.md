@@ -30,6 +30,7 @@
 - 数据目录沿用 `%LOCALAPPDATA%\ClipboardBridge`（可用 `CLIPBOARD_BRIDGE_DATA` 覆盖）；macOS 使用 `~/Library/Application Support/ClipboardBridge`。
 - 打包由 .NET 单文件 exe 改为 Tauri NSIS 安装包（含离线 WebView2 安装器）；macOS 使用 GitHub Actions 构建 `.app` / `.dmg`。
 - `qa/e2e-tauri.ps1` 改用 `clip-core` 的 `qa_oracle`（`encode` / `pack-encode` / `inspect`）生成接收夹具并回读发送信封；报告字段由旧 C# 交叉校验改为 `coreRoundtrip=OK`，只要求 Windows PowerShell 5.1，不再需要 .NET SDK 或旧 C# 产物。
+- Windows 本机构建新增仓库根目录成品收集：在 `desktop/` 下运行 `npm run release:collect`（或 `npm run release:build` 一步构建并收集），将可直接运行的 `release/clipboardbridge.exe`、NSIS 安装包与 `SHA256SUMS.txt` 从深层 `target/release` 同步到仓库根目录 `release/`；该目录为本地产物、已忽略不入库。
 
 ### Fixed
 
