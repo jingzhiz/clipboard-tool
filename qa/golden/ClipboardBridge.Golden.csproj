@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <AssemblyName>ClipboardBridge.Golden</AssemblyName>
+    <RootNamespace>ClipboardBridge.Golden</RootNamespace>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+  <!-- The old Core is net48. This tool links the same source files so the
+       protocol comes from the old implementation itself, not a reimplementation. -->
+  <ItemGroup>
+    <Compile Include="..\..\src\ClipboardBridge.Core\Models.cs" Link="Core\Models.cs" />
+    <Compile Include="..\..\src\ClipboardBridge.Core\EnvelopeCodec.cs" Link="Core\EnvelopeCodec.cs" />
+    <Compile Include="..\..\src\ClipboardBridge.Core\EnvelopeAssembler.cs" Link="Core\EnvelopeAssembler.cs" />
+    <Compile Include="..\..\src\ClipboardBridge.Core\AppSettings.cs" Link="Core\AppSettings.cs" />
+    <Compile Include="..\..\src\ClipboardBridge.Core\JsonSyntaxValidator.cs" Link="Core\JsonSyntaxValidator.cs" />
+    <Compile Include="..\..\src\ClipboardBridge.Core\SettingsStore.cs" Link="Core\SettingsStore.cs" />
+  </ItemGroup>
+</Project>

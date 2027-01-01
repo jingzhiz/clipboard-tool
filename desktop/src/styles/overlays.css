@@ -1,0 +1,484 @@
+/* 剪贴桥 · overlay windows (progress popup + toast). Component rules come from prototype overlays.css;
+   desktop/tray/annotation mockups and the specimen grid were removed. */
+
+/* Receiving progress popup */
+.progress-popup {
+  position: absolute;
+  right: 16px;
+  bottom: 62px;
+  z-index: 5;
+  width: 360px;
+  padding: 14px 16px;
+  border: 1px solid rgba(19, 36, 59, 0.12);
+  border-radius: 16px;
+  background: #ffffff;
+  box-shadow:
+    0 2px 6px rgba(9, 24, 44, 0.12),
+    0 24px 50px -14px rgba(9, 24, 44, 0.42);
+  color: var(--color-ink);
+}
+
+.progress-popup.is-stalled {
+  border-color: #e5b678;
+  box-shadow:
+    0 2px 6px rgba(70, 36, 4, 0.12),
+    0 24px 50px -14px rgba(22, 14, 4, 0.42);
+}
+
+.popup-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.popup-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  color: var(--color-primary-ink);
+  background: var(--color-primary-soft);
+}
+
+.popup-icon .icon {
+  width: 19px;
+  height: 19px;
+}
+
+.progress-popup.is-stalled .popup-icon {
+  color: var(--color-warning);
+  background: var(--color-warning-soft);
+}
+
+.popup-copy {
+  flex: 1;
+  min-width: 0;
+}
+
+.popup-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 16px;
+  color: var(--color-primary-ink);
+  font-size: var(--text-2xs);
+  font-weight: 650;
+  line-height: 16px;
+  letter-spacing: 0.02em;
+}
+
+.popup-eyebrow::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--color-primary);
+}
+
+.progress-popup.is-stalled .popup-eyebrow {
+  color: var(--color-warning);
+}
+
+.progress-popup.is-stalled .popup-eyebrow::before {
+  background: var(--color-warning-vivid);
+}
+
+.popup-file {
+  display: block;
+  margin-top: 1px;
+  overflow: hidden;
+  color: var(--color-ink);
+  font-size: var(--text-base);
+  font-weight: 650;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.popup-close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: -2px -4px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #50637b;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.popup-close:hover {
+  background: #edf2f8;
+  color: var(--color-ink);
+}
+
+.popup-close:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 1px;
+}
+
+.popup-close .icon {
+  width: 15px;
+  height: 15px;
+}
+
+.popup-status {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+.popup-percent {
+  flex: none;
+  color: var(--color-primary-ink);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  line-height: 18px;
+}
+
+.progress-popup.is-stalled .popup-percent {
+  color: var(--color-warning);
+}
+
+.popup-progress {
+  height: 8px;
+  margin-top: 7px;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: #e4eefb;
+}
+
+.popup-progress > span {
+  display: block;
+  height: 100%;
+  min-width: 8px;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #1764e8 0%, #3f8dfb 100%);
+}
+
+.progress-popup.is-stalled .popup-progress {
+  background: #f4e8d8;
+}
+
+.progress-popup.is-stalled .popup-progress > span {
+  background: linear-gradient(90deg, #b96109 0%, #d5841d 100%);
+}
+
+.popup-missing {
+  display: flex;
+  align-items: flex-start;
+  gap: 5px;
+  margin-top: 8px;
+  color: #7a430d;
+  font-size: var(--text-xs);
+  line-height: 17px;
+  font-variant-numeric: tabular-nums;
+}
+
+.popup-missing .icon {
+  width: 13px;
+  height: 13px;
+  margin-top: 2px;
+}
+
+.popup-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  margin-top: 8px;
+  padding: 6px 10px;
+  border: 1px solid #f0d5b0;
+  border-radius: 9px;
+  background: #fff6e9;
+  color: #5e3b10;
+  font-size: var(--text-xs);
+  line-height: 18px;
+}
+
+.popup-hint .icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: #97500d;
+}
+
+.toast {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 2;
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  width: 412px;
+  padding: 12px 12px 12px 13px;
+  border: 1px solid rgba(19, 36, 59, 0.1);
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow:
+    0 2px 6px rgba(6, 18, 38, 0.16),
+    0 20px 40px -14px rgba(4, 14, 32, 0.46);
+  color: var(--color-ink);
+}
+
+.toast--warning {
+  border-color: #e8bf85;
+  background: #fffdf9;
+}
+
+.toast-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+  background: var(--color-primary-soft);
+  color: var(--color-primary-ink);
+}
+
+.toast-icon .icon {
+  width: 19px;
+  height: 19px;
+}
+
+.toast--success .toast-icon {
+  color: var(--color-success);
+  background: var(--color-success-soft);
+}
+
+.toast--warning .toast-icon {
+  color: var(--color-warning);
+  background: var(--color-warning-soft);
+}
+
+.toast-content {
+  flex: 1;
+  min-width: 0;
+}
+
+.toast-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 16px;
+  margin-bottom: 2px;
+  color: var(--color-muted);
+  font-size: var(--text-2xs);
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.toast-meta-dot {
+  width: 5px;
+  height: 5px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--color-primary);
+}
+
+.toast-meta-dot--sender {
+  background: var(--color-sender-vivid);
+}
+
+.toast-title {
+  display: block;
+  color: var(--color-ink);
+  font-size: var(--text-base);
+  font-weight: 650;
+  line-height: 21px;
+}
+
+.toast--warning .toast-title {
+  color: #65390b;
+}
+
+.toast-body {
+  margin-top: 2px;
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  line-height: 18px;
+}
+
+.toast-body + .toast-body {
+  margin-top: 0;
+}
+
+.toast-body strong {
+  color: #334c69;
+  font-weight: 600;
+}
+
+.toast kbd {
+  display: inline-block;
+  padding: 0 4px;
+  border: 1px solid #cbd8e7;
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: #f7fafd;
+  color: #2c4665;
+  font-family: var(--font-sans);
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.toast--warning kbd {
+  border-color: #e2c8a5;
+  background: #fffaf3;
+  color: #69430f;
+}
+
+.toast-close {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin: -5px -5px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #667890;
+}
+
+.toast-close:hover {
+  color: var(--color-ink);
+  background: #eef3f9;
+}
+
+.toast-close .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.sample-caption {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-height: 22px;
+  padding: 8px 2px 0;
+  color: #3e546d;
+  font-size: var(--text-xs);
+  line-height: 18px;
+}
+
+.sample-caption strong {
+  flex: none;
+  color: #203650;
+  font-weight: 650;
+}
+
+.sample-caption span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- real overlay windows (progress 360×180, toast 412×116, transparent + borderless) ---------- */
+html[data-win="progress"], html[data-win="toast"],
+html[data-win="progress"] body, html[data-win="toast"] body {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent !important;
+  overflow: hidden;
+}
+html[data-win="progress"] body, html[data-win="toast"] body {
+  font-family: var(--font-sans);
+  color: var(--color-ink);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+}
+#app { width: 100%; height: 100%; }
+
+.overlay-root {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  pointer-events: none;
+}
+.overlay-root > * { pointer-events: auto; }
+.overlay-root .progress-popup {
+  position: relative;
+  right: auto;
+  bottom: auto;
+  width: 100%;
+  max-width: 360px;
+  animation: cb-overlay-in .2s cubic-bezier(.2, .8, .2, 1) both;
+}
+.overlay-root .toast {
+  position: relative;
+  right: auto;
+  bottom: auto;
+  width: 100%;
+  max-width: 412px;
+  animation: cb-overlay-in .2s cubic-bezier(.2, .8, .2, 1) both;
+}
+@keyframes cb-overlay-in {
+  from { opacity: 0; transform: translateY(8px) scale(.985); }
+  to { opacity: 1; transform: none; }
+}
+.overlay-root .toast.is-leaving,
+.overlay-root .progress-popup.is-leaving {
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity .16s ease, transform .16s ease;
+  animation: none;
+}
+.overlay-root .toast.toast--error { background: #fffbfb; border-color: #e6b6b8; }
+.toast-bodies {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.overlay-root .toast-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.overlay-root .toast.toast--title-only .toast-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.overlay-root .toast.toast--error .toast-icon { background: #fdecec; }
+.overlay-root .toast.toast--error .toast-title { color: #8e1f24; }
+.overlay-root .popup-close:disabled,
+.overlay-root .toast-close:disabled { opacity: .5; cursor: progress; }
+
+/* Browser-only preview: simulate the small transparent native window in the lower-right corner. */
+body.mock-preview { background: linear-gradient(140deg, #1b3a6b 0%, #31479a 45%, #1a2d55 100%) !important; }
+body.mock-preview .overlay-root {
+  inset: auto 16px 16px auto;
+  width: 360px;
+  height: 180px;
+}
+body.mock-preview.win-toast .overlay-root { width: 412px; height: 116px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .overlay-root .progress-popup,
+  .overlay-root .toast { animation: none !important; }
+  .overlay-root .toast.is-leaving,
+  .overlay-root .progress-popup.is-leaving { transition: none; }
+}

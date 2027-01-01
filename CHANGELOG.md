@@ -1,0 +1,50 @@
+# Changelog
+
+本项目的显著变更记录在此。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
+
+## [Unreleased] — 2.0.0（Tauri 2 重构）
+
+### Added
+
+- 全新桌面实现（`desktop/`）：Tauri 2 壳层 + 纯 Rust 核心 `clip-core` + Windows / macOS 平台层。
+- 新设置界面：900×640 紧凑窗口，左侧分类切换发送端 / 接收端，两模式同高；控件改动即保存（无「确定 / 取消」），保存失败自动回滚并提示；「恢复默认」需二次确认。
+- macOS 支持（目标 macOS 12+，Beta，未签名构建）。
+- 自绘 toast 浮窗与接收进度浮窗；托盘 tooltip 显示发送进度。
+- 设置 revision 校验（多窗口 / 托盘并发保存冲突保护）。
+- 设置文件损坏时先备份再回退默认；首次迁移前备份旧 `settings.json`。
+- Rust↔C# 协议 golden 对拍：`qa/golden` 生成器与旧→新校验器。
+- 第二次启动改为唤起已运行实例并打开设置窗口（不再弹「已在运行」提示框）。
+- 开发文档：[`docs/tauri/DEV_API.md`](docs/tauri/DEV_API.md)（核心 API / 平台 trait）与 [`docs/tauri/E2E_TAURI.md`](docs/tauri/E2E_TAURI.md)（Windows 真桌面 E2E 用法与结果）。
+- 测试：前端 Vitest 15 项纯逻辑单测；`clip-core` 单测扩充到 86 项并新增 4 项 C# golden 集成测试；平台纯逻辑单测共 58 项。
+- GitHub Actions CI：Windows 运行前端测试/构建、Rust 格式检查与工作区测试、构建 release exe；macOS runner 运行核心/平台单测并构建 universal `.app` + `.dmg`（Beta，未签名）。真实剪贴板 E2E 只在交互式 Windows 桌面本地/验收机执行。
+- Windows 真桌面 E2E 证据：debug 与 release 可执行文件均以隔离数据目录全开 9/9 通过（旧 C# golden 交叉校验、文件/图片/多块收发与原生剪贴板恢复），报告收录于 `docs/tauri/evidence/`。
+- Windows NSIS 安装包（含离线 WebView2，未签名）已用 `tauri build --bundles nsis` 成功构建；安装/卸载与签名尚需干净验收机手测。
+
+### Changed
+
+- 托盘通知从系统气泡改为自绘 toast（Windows）。
+- 设置项不变，与旧版 `settings.json` 兼容（旧字段自动升级，未知字段忽略）。
+- 数据目录沿用 `%LOCALAPPDATA%\ClipboardBridge`（可用 `CLIPBOARD_BRIDGE_DATA` 覆盖）；macOS 使用 `~/Library/Application Support/ClipboardBridge`。
+- 打包由 .NET 单文件 exe 改为 Tauri NSIS 安装包（含离线 WebView2 安装器）；macOS 使用 GitHub Actions 构建 `.app` / `.dmg`。
+
+### Fixed
+
+- 修正 base64url 字母表映射（`-`→62、`_`→63）与尾块未使用低位清零校验，修复旧 C# 实产多块信封解压/解码失败；严格拒绝非规范尾比特、gzip 尾随垃圾与缺 ISIZE 的截断 gzip（旧 C# 的宽松接受与 Rust 实际选择见 `docs/tauri/GOLDEN.md` §5.1）。
+- Windows 接收文件后写回剪贴板的路径改为普通绝对路径，去掉 `fs::canonicalize` 的 `\\?\` verbatim 前缀；修复资源管理器/Office/.NET `Clipboard.GetFileDropList()` 读到空文件列表的问题。
+- 富文本预扫描不再把 WinForms/OLE 自动附带的 `DataObject` + `Ole Private Data` 包装误判为富文本/Office 内容，并补齐 `Art::`、`Microsoft Office` 前缀识别；修复截图/位图与纯文本被错误跳过自动打包的问题。
+- 设置 JSON 解析兼容 0/1 布尔数值与无小数整数值浮点；toast 字节数格式化改为与 .NET 自定义格式一致的 half-away-from-zero 舍入；图片文件名净化避开保留设备名与扩展名伪装。
+- 修复 Rust 测试夹具中的误断言并补齐 ZIP 重名覆盖、符号链接条目、base64url 尾比特与组装边界用例；清理 3 个 dead_code 编译警告。
+
+### Removed
+
+- 移除 .NET Framework 4.8 / WinForms 依赖（旧版代码保留在 `src/` 与 `release/`，不再更新）。
+
+## [1.0.0] — 旧版（C# / WinForms）
+
+### Added
+
+- 发送端 / 接收端双模式、托盘菜单与 WinForms 设置窗口。
+- 文件 / 文件夹 ZIP 打包、图片编码（自动 / PNG / JPEG）、`@@XCB1|` 信封、阈值触发的单遍分块与自动组装校验。
+- 接收端自动写回剪贴板、风险扩展名拦截、接收目录保留期清理。
+- 发送后自动还原本地剪贴板、开机自启、单实例、日志与 `CLIPBOARD_BRIDGE_DATA` 环境变量。
+- 单文件 `ClipboardBridge.exe` 发布与 QA 测试套件。

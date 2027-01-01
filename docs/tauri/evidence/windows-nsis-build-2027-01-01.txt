@@ -1,0 +1,24 @@
+ClipboardBridge Tauri 2 Windows NSIS 构建记录
+BuiltLocal=2027-01-01 10:08:30 +08:00
+Host=Windows 11 Home China 10.0.26300 x64
+Tauri CLI=@tauri-apps/cli 2.13.1 (tauri 2.13.1, tauri-bundler 随 CLI)
+Command=node desktop/node_modules/@tauri-apps/cli/tauri.js build --bundles nsis --ci
+WorkingDirectory=clipboard-tool/desktop
+Node=v24.22.3 (bundled; CI 使用 setup-node 22)
+Result=exit 0, Finished 1 bundle
+
+Installer:
+  path=desktop/src-tauri/target/release/bundle/nsis/ClipboardBridge_2.0.0_x64-setup.exe
+  bytes=302177978 (288.18 MiB)
+  sha256=8ac370c075bd34f6c98abc07d16300912863442da03f0e9660d53d1e0d1cee5e
+  authenticode=NotSigned (未配置代码签名证书)
+  webview_install_mode=offlineInstaller (Tauri 下载的 x64 离线 WebView2 安装器打包在内)
+
+Tauri 打包过程下载并校验哈希的工具（缓存于 %LOCALAPPDATA%\tauri）:
+  https://github.com/tauri-apps/binary-releases/releases/download/nsis-3.13/nsis-3.13.zip
+  https://github.com/tauri-apps/nsis-tauri-utils/releases/download/nsis_tauri_utils-v0.6.1/nsis_tauri_utils.zip
+  https://go.microsoft.com/fwlink/?linkid=2124701
+
+Notes:
+  - 该命令先 npm run build，再重新 cargo build release，最后由 makensis 生成安装包；Tauri CLI 生成 bundle 时会向 release exe 写入 bundle 类型信息。
+  - 本记录只证明安装包构建成功与产物哈希。尚未对安装器执行安装/升级/卸载、SmartScreen 或签名校验；这些仍需在干净 Windows 验收机按 TEST_PLAN.md 手测。

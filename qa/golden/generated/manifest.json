@@ -1,0 +1,58 @@
+{
+  "schema": "clipboardbridge.golden.manifest.v1",
+  "generator": "qa/golden (net8.0 console linking the old C# Core sources verbatim)",
+  "sourceCommit": "c08e8886f19276d8e43aada70a337ee0a1342381",
+  "runtime": ".NET 8.0.34",
+  "generatedAtUtc": "2026-12-30T13:31:08Z",
+  "files": [
+    {
+      "name": "encode_cases.json",
+      "schemaVersion": "clipboardbridge.golden.encode.v1",
+      "cases": 19,
+      "bytes": 78874,
+      "sha256": "1fcaea8bfa7f09c87cc339e7aecb81f1a860937ef3e9c1cf56b70e61167c1167"
+    },
+    {
+      "name": "parse_cases.json",
+      "schemaVersion": "clipboardbridge.golden.parse.v1",
+      "cases": 108,
+      "bytes": 74843,
+      "sha256": "7d6a12c773d3179c2cb506e6612579b47e78d12d18b40abafdc81d29da049bd4"
+    },
+    {
+      "name": "assemble_cases.json",
+      "schemaVersion": "clipboardbridge.golden.assemble.v1",
+      "cases": 44,
+      "bytes": 268353,
+      "sha256": "9802c909c0b504bef335396ecb9872aa97b2b8ca09dc61e1326950418af11877"
+    }
+  ],
+  "counts": {
+    "encodeCases": 19,
+    "encodeParts": 151,
+    "parseCases": 108,
+    "parseAccepted": 26,
+    "parseRejected": 82,
+    "parseLookalikeCases": 9,
+    "assembleCases": 44,
+    "assembleSteps": 326,
+    "compatibilityClassCases": 6
+  },
+  "compatibilityNotes": [
+    "error / message / exceptionType / parseError 是旧实现的诊断文本，仅供定位，不是跨语言逐字协议；accepted、字段语义、addOutcome、result 字段必须一致。",
+    "C# TryParse 对 D 只检查非空和 base64url 字母表，不检查长度或尾比特；解码/解压/校验在 AddPart 补齐时发生。",
+    "严格 Rust base64url 实现可能拒绝旧 C# 宽松接受的未使用尾比特（parse.valid.data-noncanonical-tail、parse.valid.name-noncanonical-tail、assemble.data.base64-noncanonical-tail-bits）；这些用例带 compatibilityClass=csharp_accepts_strict_rust_may_reject，不计作兼容失败，应当有意识地记录偏差。",
+    "gzip 压缩字节由运行时产生，可能随 .NET/zlib/Rust 版本变化；不应要求 Rust 编码器逐字符复现 C# 的 D，只用这些固定向量测试 Rust 能否解码旧端和旧端能否解码 Rust 端。",
+    "ID 每次生成随机（16 位小写 hex），所以重新 generate 的 JSON 字节会变化；未使用 deterministic ID 注入，避免改动业务源。",
+    "N=128 是正常上限；N=129 等越界用例的期望取决于旧 C# 实际在 TryParse 还是 AddPart 拒绝，见内联期望。",
+    "旧 C# 的 GZipStream 接受合法 gzip 后附加字节（assemble.data.gzip-trailing-bytes = 完成）；严格 Rust gzip 可拒绝并记为已知偏差。",
+    "旧 C# 的 GZipStream 接受尾部被截掉 4 字节（缺 ISIZE）的 gzip（assemble.data.gzip-truncated-trailer = 完成）；严格 Rust gzip 可拒绝并记为已知偏差。"
+  ],
+  "coverageNotes": [
+    "1×1 PNG 为真实透明 RGBA PNG；1×1 JPEG 为真实基线 JPEG，二者均由 Pillow 生成后固定为字节常量。",
+    "未生成真实 128 MiB 大信封（避免仓库和测试内存膨胀）；SZ 上限用解析边界测试，zip 炸弹/尺寸不符用 4 KiB 小样本+伪造声明测试。",
+    "协议层 golden 不覆盖：图片重编码/透明填充/超限提示、剪贴板、文件系统落盘、清理策略、UI。它们属于平台层/应用层/人工验收。",
+    "设置 golden 未包含在本交付范围（可选扩展）；设置兼容由 clip-core 单元测试与 Windows 手工升级测试覆盖。",
+    "旧 C# EnvelopeAssembler 不做跨重启持久化，不能从 golden 推导重启续传；该行为由应用层会话/幂等策略的单测与 E2E 覆盖。"
+  ]
+}

@@ -1,0 +1,124 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows · frontend + core + release exe
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+
+      - name: Install frontend dependencies
+        run: npm ci
+        working-directory: desktop
+
+      - name: Frontend unit tests
+        run: npm test
+        working-directory: desktop
+
+      - name: Frontend typecheck + production build
+        run: npm run build
+        working-directory: desktop
+
+      - name: Rust format check
+        run: cargo fmt --all -- --check
+        working-directory: desktop/src-tauri
+
+      - name: Rust workspace tests (incl. C# golden fixtures)
+        run: cargo test --workspace
+        working-directory: desktop/src-tauri
+
+      - name: Build Windows release executable
+        run: cargo build --release -p clip-desktop
+        working-directory: desktop/src-tauri
+
+      - name: Record executable hash
+        shell: pwsh
+        run: |
+          $exe = "desktop/src-tauri/target/release/clipboardbridge.exe"
+          $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $size = (Get-Item -LiteralPath $exe).Length
+          "clipboardbridge.exe sha256=$hash bytes=$size" | Tee-Object -FilePath clipboardbridge-windows.sha256.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clipboardbridge-windows-release
+          path: |
+            desktop/src-tauri/target/release/clipboardbridge.exe
+            clipboardbridge-windows.sha256.txt
+          if-no-files-found: error
+
+  macos:
+    name: macOS · universal app + dmg (beta, unsigned)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Install frontend dependencies
+        run: npm ci
+        working-directory: desktop
+
+      - name: Frontend unit tests
+        run: npm test
+        working-directory: desktop
+
+      - name: Core and macOS pure-logic tests
+        working-directory: desktop/src-tauri
+        run: |
+          cargo test -p clip-core
+          cargo test -p clip-platform-macos
+
+      - name: Build universal .app and .dmg
+        working-directory: desktop
+        run: npm run tauri -- build --target universal-apple-darwin --bundles app,dmg
+
+      - name: Record bundle outputs and hashes
+        run: |
+          BUNDLE="desktop/src-tauri/target/universal-apple-darwin/release/bundle"
+          find "$BUNDLE" -print | sed -n '1,120p'
+          mkdir -p dist-macos
+          cp "$BUNDLE/dmg/"*.dmg dist-macos/
+          ls -la "$BUNDLE/macos"
+          (cd dist-macos && shasum -a 256 *.dmg > SHA256SUMS.txt && cat SHA256SUMS.txt)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clipboardbridge-macos-universal
+          path: dist-macos/
+          if-no-files-found: error

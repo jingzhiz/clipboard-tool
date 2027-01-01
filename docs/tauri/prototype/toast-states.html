@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="dsh-design" content="desktop 1360x632">
+  <meta name="description" content="剪贴桥 Tauri 原型 · 方向 A · 05 气泡通知：自动打包成功、分块发送完成、发送中断与接收完成">
+  <title>05 气泡通知 · 剪贴桥</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="ui.css">
+  <link rel="stylesheet" href="overlays.css">
+</head>
+<body class="canvas overlay-board toast-board">
+  <svg class="svg-sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l5 5l10 -10"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17.2h.01"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  </svg>
+
+  <main style="display:flex; flex-direction:column; gap:14px; width:100%;">
+    <div class="specimen-meta">
+      <span class="specimen-index">05</span>
+      <span class="specimen-title">气泡通知 · 自动打包 / 分块完成 / 发送中断 / 接收写回</span>
+      <span class="specimen-sep" aria-hidden="true"></span>
+      <span class="specimen-note">方向 A · 纸桥 / Paper Bridge · 气泡宽 412 px · 右下角，定时消失</span>
+    </div>
+
+    <div class="toast-samples">
+      <!-- ① 自动打包成功 -->
+      <article class="toast-sample" aria-label="自动打包成功">
+        <div class="toast-stage" data-mode="sender">
+          <div class="scene-state" aria-hidden="true">
+            <span class="state-dot"></span><span>发送端（外网）</span><span class="state-muted">· 刚发完一份信封</span>
+          </div>
+          <div class="toast toast--success" role="status" aria-live="polite">
+            <span class="toast-icon" aria-hidden="true"><svg class="icon"><use href="#i-check"/></svg></span>
+            <div class="toast-content">
+              <span class="toast-meta"><span class="toast-meta-dot toast-meta-dot--sender" aria-hidden="true"></span>剪贴桥 · 发送端（外网）</span>
+              <strong class="toast-title">已打包：设计稿-首页.png</strong>
+              <p class="toast-body">信封 286 KB（按字符）｜<kbd>Ctrl+V</kbd> 粘进跨网通道</p>
+            </div>
+            <button class="toast-close" type="button" aria-label="关闭通知" title="关闭通知"><svg class="icon"><use href="#i-x"/></svg></button>
+          </div>
+        </div>
+        <div class="sample-caption">
+          <strong>① 自动打包 · 成功</strong>
+          <span>5 秒后自动消失 · 信封超过 1 MB 时会转为警告色并延长到 8 秒</span>
+        </div>
+      </article>
+
+      <!-- ② 分块发送完成 -->
+      <article class="toast-sample" aria-label="分块发送完成">
+        <div class="toast-stage" data-mode="sender">
+          <div class="scene-state" aria-hidden="true">
+            <span class="state-dot"></span><span>发送端（外网）</span><span class="state-muted">· 18 块已依次写完</span>
+          </div>
+          <div class="toast" role="status" aria-live="polite">
+            <span class="toast-icon" aria-hidden="true"><svg class="icon"><use href="#i-info"/></svg></span>
+            <div class="toast-content">
+              <span class="toast-meta"><span class="toast-meta-dot toast-meta-dot--sender" aria-hidden="true"></span>剪贴桥 · 发送端（外网）</span>
+              <strong class="toast-title">分块发送完成</strong>
+              <p class="toast-body">「产品演示.mp4」共 18 块</p>
+              <p class="toast-body">内网若提示缺块，右键托盘 →“重发上一个文件”</p>
+            </div>
+            <button class="toast-close" type="button" aria-label="关闭通知" title="关闭通知"><svg class="icon"><use href="#i-x"/></svg></button>
+          </div>
+        </div>
+        <div class="sample-caption">
+          <strong>② 分块发送完成 · 正常</strong>
+          <span>6 秒后自动消失 · 实际块数由分块阈值与每块大小决定</span>
+        </div>
+      </article>
+
+      <!-- ③ 分块发送被中断 -->
+      <article class="toast-sample" aria-label="发送已中断">
+        <div class="toast-stage" data-mode="sender">
+          <div class="scene-state" aria-hidden="true">
+            <span class="state-dot"></span><span>发送端（外网）</span><span class="state-muted">· 你又复制了别的内容</span>
+          </div>
+          <div class="toast toast--warning" role="alert" aria-live="assertive">
+            <span class="toast-icon" aria-hidden="true"><svg class="icon"><use href="#i-alert"/></svg></span>
+            <div class="toast-content">
+              <span class="toast-meta"><span class="toast-meta-dot toast-meta-dot--sender" aria-hidden="true"></span>剪贴桥 · 发送端（外网）</span>
+              <strong class="toast-title">发送已中断</strong>
+              <p class="toast-body">检测到新的复制操作（「产品演示.mp4」已发 7/18 块）｜需要时右键托盘 →“重发上一个文件”</p>
+            </div>
+            <button class="toast-close" type="button" aria-label="关闭通知" title="关闭通知"><svg class="icon"><use href="#i-x"/></svg></button>
+          </div>
+        </div>
+        <div class="sample-caption">
+          <strong>③ 分块发送被中断 · 警告</strong>
+          <span>6 秒后自动消失 · 新复制立即生效，剪贴桥不覆盖你现在的内容</span>
+        </div>
+      </article>
+
+      <!-- ④ 接收完成并写回 -->
+      <article class="toast-sample" aria-label="接收完成">
+        <div class="toast-stage" data-mode="receiver">
+          <div class="scene-state" aria-hidden="true">
+            <span class="state-dot"></span><span>接收端（内网）</span><span class="state-muted">· 刚收到产品演示.mp4</span>
+          </div>
+          <div class="toast toast--success" role="status" aria-live="polite">
+            <span class="toast-icon" aria-hidden="true"><svg class="icon"><use href="#i-check"/></svg></span>
+            <div class="toast-content">
+              <span class="toast-meta"><span class="toast-meta-dot" aria-hidden="true"></span>剪贴桥 · 接收端（内网）</span>
+              <strong class="toast-title">已收到 产品演示.mp4</strong>
+              <p class="toast-body">12.4 MB｜剪贴板已还原，直接 <kbd>Ctrl+V</kbd> 粘贴</p>
+            </div>
+            <button class="toast-close" type="button" aria-label="关闭通知" title="关闭通知"><svg class="icon"><use href="#i-x"/></svg></button>
+          </div>
+        </div>
+        <div class="sample-caption">
+          <strong>④ 接收完成并写回 · 成功</strong>
+          <span>4 秒后自动消失 · 文件也已保存到接收目录</span>
+        </div>
+      </article>
+    </div>
+  </main>
+</body>
+</html>

@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>剪贴桥 ClipboardBridge · Tauri UI 原型总览</title>
+  <meta name="description" content="剪贴桥 Tauri 2 + WebView 重构的高保真静态原型总览：方向 A 纸桥 Paper Bridge，含设置两态、托盘菜单、接收进度浮窗与气泡通知。">
+  <style>
+    :root {
+      --ink: #13243b;
+      --ink-2: #304962;
+      --muted: #5e7389;
+      --line: #dce7f1;
+      --blue: #1764e8;
+      --blue-ink: #0d47a8;
+      --blue-soft: #eaf2ff;
+      --orange: #e06a17;
+      --orange-ink: #a64a0b;
+      --orange-soft: #fff0e1;
+      --violet: #5240c4;
+      --violet-soft: #efedff;
+      --page: 1560px;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    body {
+      width: var(--page);
+      color: var(--ink);
+      font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+      background:
+        radial-gradient(900px 520px at 2% -5%, rgba(215, 233, 255, 0.95), transparent 70%),
+        radial-gradient(820px 640px at 102% 8%, rgba(255, 222, 193, 0.55), transparent 70%),
+        radial-gradient(900px 700px at 50% 108%, rgba(211, 225, 247, 0.8), transparent 76%),
+        linear-gradient(180deg, #f5f8fc 0%, #edf2f8 100%);
+      -webkit-font-smoothing: antialiased;
+    }
+    .page { padding: 44px 56px 38px; }
+    .topbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 30px; }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand-mark {
+      display: grid; place-items: center; width: 36px; height: 36px; border-radius: 11px;
+      background: linear-gradient(145deg, #2472f0 0%, #1659cd 100%);
+      box-shadow: 0 8px 18px -8px rgba(23, 100, 232, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+    }
+    .brand-mark svg { width: 24px; height: 24px; display: block; }
+    .brand-copy { display: flex; align-items: baseline; gap: 8px; }
+    .brand-copy strong { font-size: 17px; font-weight: 700; letter-spacing: 0.01em; }
+    .brand-copy span { font-size: 12px; color: var(--muted); }
+    .top-meta { display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--muted); }
+    .top-meta .pill {
+      display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 11px;
+      border: 1px solid var(--line); border-radius: 999px; background: rgba(255, 255, 255, 0.7);
+      color: var(--ink-2); font-weight: 600;
+    }
+    .top-meta .dot { width: 6px; height: 6px; border-radius: 50%; background: #1da67c; box-shadow: 0 0 0 3px rgba(29, 166, 124, 0.13); }
+    .hero { display: flex; align-items: flex-end; justify-content: space-between; gap: 44px; margin-bottom: 38px; }
+    .eyebrow {
+      display: inline-flex; align-items: center; gap: 8px; color: var(--blue-ink);
+      font-size: 12px; font-weight: 700; letter-spacing: 0.09em;
+    }
+    .eyebrow::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--blue); box-shadow: 0 0 0 4px var(--blue-soft); }
+    h1 { margin: 10px 0 12px; font-size: 42px; line-height: 1.2; font-weight: 720; letter-spacing: -0.025em; color: #10243b; }
+    h1 em { font-style: normal; color: var(--orange-ink); }
+    .lead { max-width: 860px; margin: 0; color: #566c83; font-size: 14px; line-height: 1.75; }
+    .stats { display: flex; gap: 10px; flex: none; }
+    .stat {
+      min-width: 120px; padding: 11px 14px 10px; border: 1px solid var(--line); border-radius: 13px;
+      background: rgba(255, 255, 255, 0.68); box-shadow: 0 14px 30px -24px rgba(17, 44, 77, 0.35);
+    }
+    .stat strong { display: block; font-size: 17px; font-weight: 700; color: #183250; letter-spacing: -0.01em; white-space: nowrap; }
+    .stat span { display: block; margin-top: 3px; color: var(--muted); font-size: 11px; line-height: 15px; white-space: nowrap; }
+    .section + .section { margin-top: 36px; }
+    .section-head { display: flex; align-items: center; gap: 10px; margin-bottom: 15px; }
+    .section-index {
+      display: inline-grid; place-items: center; height: 24px; padding: 0 9px; border-radius: 7px;
+      background: #172b42; color: #fff; font-size: 11px; font-weight: 700; letter-spacing: 0.08em;
+    }
+    .section-head h2 { margin: 0; font-size: 20px; line-height: 28px; font-weight: 700; letter-spacing: -0.01em; color: #152c45; }
+    .section-head .note { margin-left: 2px; color: var(--muted); font-size: 12px; }
+    .section-head .rule { flex: 1; height: 1px; background: linear-gradient(90deg, #cfdeec, transparent); margin-left: 8px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
+    .shot-card {
+      overflow: hidden; border: 1px solid rgba(207, 220, 234, 0.95); border-radius: 16px;
+      background: rgba(255, 255, 255, 0.86);
+      box-shadow: 0 2px 4px rgba(18, 45, 78, 0.04), 0 26px 52px -36px rgba(18, 45, 78, 0.42);
+    }
+    .shot-link { display: block; line-height: 0; background: #eaf0f7; }
+    .shot-link img { display: block; width: 100%; height: auto; }
+    .caption { display: flex; align-items: center; gap: 10px; padding: 12px 15px 13px; }
+    .caption .num {
+      display: inline-grid; place-items: center; flex: none; width: 25px; height: 25px; border-radius: 7px;
+      background: #eef3f9; color: #38536f; font-size: 11px; font-weight: 700; letter-spacing: 0.03em;
+    }
+    .caption-copy { flex: 1; min-width: 0; }
+    .caption-copy strong { display: block; font-size: 13px; font-weight: 650; line-height: 19px; color: #18304a; }
+    .caption-copy span { display: block; margin-top: 1px; color: var(--muted); font-size: 11px; line-height: 16px; }
+    .tag { flex: none; padding: 4px 8px; border-radius: 6px; font-size: 11px; font-weight: 600; line-height: 15px; white-space: nowrap; }
+    .tag-orange { background: var(--orange-soft); color: var(--orange-ink); }
+    .tag-blue { background: var(--blue-soft); color: var(--blue-ink); }
+    .tag-violet { background: var(--violet-soft); color: #46379d; }
+    .tag-slate { background: #edf2f7; color: #45607d; }
+    .feedback-top { display: grid; grid-template-columns: 1.3fr 1fr; gap: 24px; align-items: stretch; margin-bottom: 24px; }
+    .notes-card {
+      display: flex; flex-direction: column; padding: 21px 22px 19px;
+      border: 1px solid rgba(207, 220, 234, 0.95); border-radius: 16px;
+      background:
+        radial-gradient(360px 230px at 100% 0%, rgba(255, 226, 199, 0.78), transparent 70%),
+        rgba(255, 255, 255, 0.86);
+      box-shadow: 0 2px 4px rgba(18, 45, 78, 0.04), 0 26px 52px -36px rgba(18, 45, 78, 0.42);
+    }
+    .notes-kicker { color: #526a84; font-size: 11px; font-weight: 700; letter-spacing: 0.09em; }
+    .notes-card h3 { margin: 6px 0 4px; font-size: 19px; line-height: 1.4; font-weight: 700; color: #142c45; letter-spacing: -0.01em; }
+    .notes-lead { margin: 0 0 12px; color: #5a7088; font-size: 12px; line-height: 1.65; }
+    .choice-list { display: flex; flex-direction: column; gap: 1px; margin: 0; padding: 0; list-style: none; }
+    .choice-list li { display: flex; align-items: flex-start; gap: 10px; padding: 8px 0; border-top: 1px solid rgba(220, 231, 241, 0.78); }
+    .choice-no {
+      display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; margin-top: 1px;
+      border-radius: 6px; background: #eef3fa; color: #46617f; font-size: 11px; font-weight: 700;
+    }
+    .choice-list strong { display: block; font-size: 12.5px; line-height: 18px; font-weight: 650; color: #1b334d; }
+    .choice-list small { display: block; margin-top: 2px; color: #5e7389; font-size: 11px; line-height: 16px; }
+    .palette { display: flex; align-items: center; gap: 7px; margin-top: auto; padding-top: 13px; }
+    .swatch { height: 22px; flex: 1; border-radius: 6px; border: 1px solid rgba(15, 34, 60, 0.08); }
+    .palette-caption { flex: none; margin-right: 3px; color: #6c8298; font-size: 11px; }
+    .feedback-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; align-items: start; }
+    .footer {
+      display: flex; align-items: center; justify-content: space-between; gap: 20px;
+      margin-top: 28px; padding-top: 17px; border-top: 1px solid rgba(202, 217, 232, 0.82);
+      color: #5e7389; font-size: 11.5px; line-height: 18px;
+    }
+    .footer strong { color: #2d4762; font-weight: 650; }
+    .footer .sep { margin: 0 7px; color: #a3b3c4; }
+    .footer a { color: #28527f; text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 40 40" fill="none"><path d="M10.5 28.5V20.5M29.5 28.5V20.5M8.5 21C11.5 12.6 28.5 12.6 31.5 21" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/><rect x="15.5" y="23.5" width="9" height="5.8" rx="1.9" fill="#FFD08A"/></svg>
+        </span>
+        <div class="brand-copy"><strong>剪贴桥 ClipboardBridge</strong><span>Tauri 2 桌面重构 · UI 原型画册</span></div>
+      </div>
+      <div class="top-meta">
+        <span>方向 A · 纸桥 / Paper Bridge</span>
+        <span class="pill"><span class="dot" aria-hidden="true"></span>原型定稿</span>
+      </div>
+    </header>
+
+    <section class="hero" aria-labelledby="page-title">
+      <div>
+        <div class="eyebrow">WINDOWS 11 · MACOS · 静态高保真原型</div>
+        <h1 id="page-title">小工具，也要做得<em>安静、清楚、可信</em>。</h1>
+        <p class="lead">剪贴桥在托盘里安静工作：外网复制即打包，内网到齐即还原。整套界面把「当前是什么模式、刚刚改了什么、正在发生什么、下一步做什么」放在一眼能看到的位置，而不是靠弹窗和底部大按钮解释。</p>
+      </div>
+      <div class="stats" aria-label="设计关键数字">
+        <div class="stat"><strong>900 × 640</strong><span>紧凑设置窗口</span></div>
+        <div class="stat"><strong>即改即存</strong><span>没有 OK / Cancel</span></div>
+        <div class="stat"><strong>两态等高</strong><span>发送端 / 接收端</span></div>
+      </div>
+    </section>
+
+    <section class="section" aria-labelledby="settings-heading">
+      <div class="section-head">
+        <span class="section-index">A · 设置</span>
+        <h2 id="settings-heading">一张窗口，两种角色</h2>
+        <span class="note">侧栏只保留全局模式切换与底部动作 · 右栏同屏展示全部分组 · 默认无滚动条</span>
+        <span class="rule" aria-hidden="true"></span>
+      </div>
+      <div class="grid-2">
+        <article class="shot-card">
+          <a class="shot-link" href="settings-sender.html" title="打开「发送端设置」静态原型"><img src="../screenshots/settings-sender.png" alt="发送端设置窗口：左侧工作模式选择，右侧发送内容、分块发送与通用设置"></a>
+          <div class="caption">
+            <span class="num">01</span>
+            <div class="caption-copy"><strong>发送端设置 · 外网这一端</strong><span>发送内容 / 分块发送 / 通用 · 复制文件或图片即打包信封</span></div>
+            <span class="tag tag-orange">发送端 · 暖橙</span>
+          </div>
+        </article>
+        <article class="shot-card">
+          <a class="shot-link" href="settings-receiver.html" title="打开「接收端设置」静态原型"><img src="../screenshots/settings-receiver.png" alt="接收端设置窗口：左侧工作模式选择，右侧接收行为、收到信封之后与通用设置"></a>
+          <div class="caption">
+            <span class="num">02</span>
+            <div class="caption-copy"><strong>接收端设置 · 内网这一端</strong><span>接收行为 / 收到信封之后 / 通用 · 完整信封到齐再写回剪贴板</span></div>
+            <span class="tag tag-blue">接收端 · 冷蓝</span>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section class="section" aria-labelledby="feedback-heading">
+      <div class="section-head">
+        <span class="section-index">B · 桌面</span>
+        <h2 id="feedback-heading">不挡路，但每一步都有回应</h2>
+        <span class="note">托盘菜单如实呈现可用性 · 进度告警给出恢复动作 · 气泡只说结果与下一步</span>
+        <span class="rule" aria-hidden="true"></span>
+      </div>
+
+      <div class="feedback-top">
+        <article class="shot-card">
+          <a class="shot-link" href="tray-menu.html" title="打开「托盘菜单」静态原型"><img src="../screenshots/tray-menu.png" alt="托盘菜单原型：接收端和发送端两种模式下的菜单、启用项与禁用项"></a>
+          <div class="caption">
+            <span class="num">03</span>
+            <div class="caption-copy"><strong>托盘菜单 · 打开前刷新状态</strong><span>接收端启用「粘贴最近接收」，发送端启用「重发上一个文件（带文件名）」</span></div>
+            <span class="tag tag-slate">双状态对照</span>
+          </div>
+        </article>
+
+        <aside class="notes-card" aria-label="纸桥方向的三个关键取舍">
+          <div class="notes-kicker">为什么是现在这样</div>
+          <h3>把空间留给最重要的设置。</h3>
+          <p class="notes-lead">否掉大弹窗与侧栏导航之后，留下的每个控件都要回答「它是否真的帮助完成一次发送或接收」。</p>
+          <ol class="choice-list">
+            <li><span class="choice-no">01</span><div><strong>模式是唯一的结构开关</strong><small>左上两张模式卡直接切换全局角色；右侧同屏展示全部分组，不再需要「本页导航」。</small></div></li>
+            <li><span class="choice-no">02</span><div><strong>即改即存，没有底栏</strong><small>所有改动确认后立即生效；只留很轻的「已保存」。恢复默认藏在侧栏底部，并需二次确认。</small></div></li>
+            <li><span class="choice-no">03</span><div><strong>状态里写清下一步</strong><small>停滞浮窗保留已收块数、缺块序号与重发入口；安全风险以不推荐徽标和持续提示说明。</small></div></li>
+          </ol>
+          <div class="palette" aria-label="核心颜色：接收蓝、发送橙、提示紫、安全暖橙，以及四种基础中性色">
+            <span class="palette-caption">纸桥色板</span>
+            <span class="swatch" style="background:#1764e8" title="接收蓝 #1764E8"></span>
+            <span class="swatch" style="background:#e06a17" title="发送橙 #E06A17"></span>
+            <span class="swatch" style="background:#5240c4" title="提示紫 #5240C4"></span>
+            <span class="swatch" style="background:#f5b36b" title="暖橙辅助 #F5B36B"></span>
+            <span class="swatch" style="background:#eaf2ff" title="浅蓝底 #EAF2FF"></span>
+            <span class="swatch" style="background:#edf2f8" title="纸面灰 #EDF2F8"></span>
+          </div>
+        </aside>
+      </div>
+
+      <div class="feedback-row">
+        <article class="shot-card">
+          <a class="shot-link" href="floating-progress.html" title="打开「接收进度浮窗」静态原型"><img src="../screenshots/floating-progress.png" alt="接收进度浮窗原型：正常进度与 15 秒停滞后的缺块告警"></a>
+          <div class="caption">
+            <span class="num">04</span>
+            <div class="caption-copy"><strong>接收进度浮窗 · 正常与停滞告警</strong><span>右下角 360 px，不抢焦点；停留 15 秒原地升级，给出缺块序号与重发建议</span></div>
+            <span class="tag tag-violet">两态 · 无跳变</span>
+          </div>
+        </article>
+        <article class="shot-card">
+          <a class="shot-link" href="toast-states.html" title="打开「气泡通知」静态原型"><img src="../screenshots/toast-states.png" alt="气泡通知原型：已打包、分块发送完成、发送已中断、接收完成四条通知"></a>
+          <div class="caption">
+            <span class="num">05</span>
+            <div class="caption-copy"><strong>气泡通知 · 成功、分块、中断、接收完成</strong><span>标题先说结果，正文再给大小、块数或下一步；不抢占焦点，不用阻塞弹窗</span></div>
+            <span class="tag tag-blue">四典型状态</span>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <div><strong>方向 A · 纸桥 / Paper Bridge</strong><span class="sep">/</span>轻 Fluent 侧栏 · 纸感冷白画布 · 语义色区分两端 · 系统字体与内联图标</div>
+      <div>点击任意截图可打开本地静态原型<span class="sep">·</span><a href="../UI_DESIGN.md">UI_DESIGN.md</a><span class="sep">·</span><a href="annotations.json">annotations.json</a></div>
+    </footer>
+  </div>
+</body>
+</html>

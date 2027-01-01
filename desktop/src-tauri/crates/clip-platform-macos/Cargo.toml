@@ -1,0 +1,19 @@
+[package]
+name = "clip-platform-macos"
+version = "2.0.0"
+edition = "2021"
+description = "剪贴桥 macOS 剪贴板平台层（AppKit/NSPasteboard 主线程桥；beta，尚未在 Mac 真机验证）"
+license = "MIT"
+publish = false
+
+[dependencies]
+clip-core = { path = "../clip-core" }
+# 纯逻辑（图像编解码 / 写入计划）不依赖 objc2，Windows 上也会编译并单测。
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "tiff"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+objc2-foundation = { version = "0.3.2", features = ["NSArray", "NSData", "NSDictionary", "NSError", "NSNotification", "NSObjCRuntime", "NSObject", "NSString", "NSThread", "NSURL", "NSValue"] }
+objc2-app-kit = { version = "0.3.2", features = ["NSPasteboard", "NSPasteboardItem"] }
+objc2-user-notifications = { version = "0.3.2", features = ["UNUserNotificationCenter", "UNNotificationSettings", "UNNotificationContent", "UNNotificationRequest", "UNNotificationTrigger", "UNNotificationResponse", "UNNotificationSound"] }
+block2 = "0.6.2"

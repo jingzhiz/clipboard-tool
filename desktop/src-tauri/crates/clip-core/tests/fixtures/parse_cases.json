@@ -1,0 +1,1330 @@
+{
+  "schema": "clipboardbridge.golden.parse.v1",
+  "description": "期望值来自旧 C# EnvelopeCodec.TryParse 的实际结果。error/message 文本仅用于定位，Rust 不要求逐字相同；accepted、part 字段值必须相同。CompatibilityClass 标记已记录的宽松/分层差异。",
+  "provenance": {
+    "generator": "qa/golden (net8.0 console linking the old C# Core sources verbatim)",
+    "sourceCommit": "c08e8886f19276d8e43aada70a337ee0a1342381",
+    "runtime": ".NET 8.0.34",
+    "os": "Microsoft Windows 10.0.26300",
+    "generatedAtUtc": "2026-12-30T13:31:08Z",
+    "sourceFiles": [
+      {
+        "path": "src/ClipboardBridge.Core/Models.cs",
+        "sha256": "e273413696e77ee8cc3d7b691484a43f2e11ab785b84ef3c00f4313bd128bd8d"
+      },
+      {
+        "path": "src/ClipboardBridge.Core/EnvelopeCodec.cs",
+        "sha256": "4f7f25e71e3cff74f20f060578aa55361dd2d76ce4c9039427ca594978c80dc9"
+      },
+      {
+        "path": "src/ClipboardBridge.Core/EnvelopeAssembler.cs",
+        "sha256": "f8edc64a5971d23aaac17618927b80601f7aec2f38969fe280ceca9bcd946123"
+      },
+      {
+        "path": "src/ClipboardBridge.Core/AppSettings.cs",
+        "sha256": "ee7ad2405da37590d86b3f771095003bad9c70e2077b58b1cd7fd89536c96def"
+      },
+      {
+        "path": "src/ClipboardBridge.Core/JsonSyntaxValidator.cs",
+        "sha256": "073770dae1f421a8cd80ca894107974cd18de29086b0794a79e71a03fcfb0b30"
+      },
+      {
+        "path": "src/ClipboardBridge.Core/SettingsStore.cs",
+        "sha256": "a15f46c9f5d86aed5791e24532a4ca9e2e79220f0eecfeb4ab7eb1a0805947ec"
+      }
+    ]
+  },
+  "cases": [
+    {
+      "id": "parse.valid.text.small-ascii",
+      "description": "来自 enc.text.small-ascii 的第一块；完整字段值与类型应一致",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": true,
+        "part": {
+          "id": "2a26aae8638ff64e",
+          "partIndex": 1,
+          "partTotal": 1,
+          "kind": "T",
+          "name": "",
+          "nameBytes": 0,
+          "payloadHash": "21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888",
+          "originalSize": 24,
+          "data": "H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA"
+        }
+      }
+    },
+    {
+      "id": "parse.valid.text.unicode",
+      "description": "来自 enc.text.unicode 的第一块；完整字段值与类型应一致",
+      "text": "@@XCB1|ID=612c5bc23c523d0b|P=1|N=1|T=T|NM=|SM=35f4d878617bb2ffc24895395b8392d57404b1462f5014b8c636dd8448e6cf2c|SZ=29|Z=G|D=H4sIAAAAAAAACgEdAOL_5Ymq6LS05qGlIPCfmoANCuesrOS6jOihjAllbmT0OTgSHQAAAA",
+      "expect": {
+        "accepted": true,
+        "part": {
+          "id": "612c5bc23c523d0b",
+          "partIndex": 1,
+          "partTotal": 1,
+          "kind": "T",
+          "name": "",
+          "nameBytes": 0,
+          "payloadHash": "35f4d878617bb2ffc24895395b8392d57404b1462f5014b8c636dd8448e6cf2c",
+          "originalSize": 29,
+          "data": "H4sIAAAAAAAACgEdAOL_5Ymq6LS05qGlIPCfmoANCuesrOS6jOihjAllbmT0OTgSHQAAAA"
+        }
+      }
+    },
+    {
+      "id": "parse.valid.text.empty",
+      "description": "来自 enc.text.empty 的第一块；完整字段值与类型应一致",
+      "text": "@@XCB1|ID=9a50754c60062243|P=1|N=1|T=T|NM=|SM=e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855|SZ=0|Z=G|D=H4sIAAAAAAAA_wMAAAAAAAAAAAA",
+      "expect": {
+        "accepted": true,
+        "part": {
+          "id": "9a50754c60062243",
+          "partIndex": 1,
+          "partTotal": 1,
+          "kind": "T",
+          "name": "",
+          "nameBytes": 0,
+          "payloadHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "originalSize": 0,
+          "data": "H4sIAAAAAAAA_wMAAAAAAAAAAAA"
+        }
+      }
+    },
+    {
+      "id": "parse.valid.text.repeated",
+      "description": "来自 enc.text.repeated 的第一块；完整字段值与类型应一致",
+      "text": "@@XCB1|ID=760282773cbd79de|P=1|N=1|T=T|NM=|SM=41925714c837aada9dd20978967d9c1cddefa472c6c5aea4de59ab9cdd64ebac|SZ=9472|Z=G|D=H4sIAAAAAAAACu3Quw1EAAAA0P6mMML5n5ZJCBGJxMUWxlBo1FYixrCG4vWveuey38dxrVtQjcO_meq5Leeh7bvgG0Zxkmb5r_ickAIFChQoUKBAgQIFChQoUKBAgQIFChQoUKBAgQIFChQoUKBAgQIFCt5X8ADstFkSACUAAA",
+      "expect": {
+        "accepted": true,
+        "part": {
+          "id": "760282773cbd79de",
+          "partIndex": 1,
+          "partTotal": 1,
+          "kind": "T",
+          "name": "",
+          "nameBytes": 0,
+          "payloadHash": "41925714c837aada9dd20978967d9c1cddefa472c6c5aea4de59ab9cdd64ebac",
+          "originalSize": 9472,
+          "data": "H4sIAAAAAAAACu3Quw1EAAAA0P6mMML5n5ZJCBGJxMUWxlBo1FYixrCG4vWveuey38dxrVtQjcO_meq5Leeh7bvgG0Zxkmb5r_ickAIFChQoUKBAgQIFChQoUKBAgQIFChQoUKBAgQIFChQoUKBAgQIFCt5X8ADstFkSACUAAA"
+        }
+      }
+    },
+    {
+      "id": "parse.valid.files.random-4k-single",
+      "description": "来自 enc.files.random-4k-single 的第一块；完整字段值与类型应一致",
+      "text": "@@XCB1|ID=b881fe1a845cfc8b|P=1|N=1|T=F|NM=6ZqP5py6IDQgS2lCLmJpbg|SM=6ec88197b8fbc074fe2356e92e83bc35197471d085eae307e0036d7ed729fc66|SZ=4096|Z=G|D=H4sIAAAAAAAACgEAEP_voY9U-5sWU2aSKjHFWHxepd_eC_GWTlCrXbBUtVZc97ifDBo7s3W093_Vw042hDId13b1DkAhScUiQU8qA2n-tLPuSIUQ_3pElss9-EqZcYsR4i7vnV-kaRnj9ZkQwFSYr2EznjsPdFGrxJOWBNT7PaS5ILBHIrJbsmqaHHPg-6FmkoE9c9clw5KYb239G8ITGOx18ciHgERvfCbJ2xrLohdIuUE290G56ifqg6tZjQe-2pMkDYH0Oq-Abo3oT7nU3mbMj3Pt-F7Y3bCvmcV2PH7sM0JCtVsxBUL_F5yKR3Hv99AfkgbwPM4MSNdqqESYGHC4ZVTKHmmc-kUaJjdzpruRZS1w2jHjVWitqa3LjaXjBuP0BazTI14CWdzVes9oQB4LU3IIXx4nIg6h7w7OfHS_YNKqf7q83T2YCY90cU3BBHbNYzuGxA6dQfHKBsSxR16BsEdJPkI6plvMKbZNWmjkAU8NnLLiKnKLjT7VedWN6Vj5H9cuUTPAY-RmczmNeRzFTegjPGQl7_-kA5vVejyjF0H6MbLkSyngXaL681mGdEbwIMAf65TbI4IOEUbaxr8UTZ5WNfD9lpGwbNr4T3DjJScwHrOPy-AIVDL0Zt71bD7kBJ85rm1ltVGGXNgVP7VIpxo9vuwoAX4AQCn1dGNWsYAihzwg3wGrjbg12NxbE3Cxq_hN2o8_0UiLP0HECzTmQl4Zid-ecU7DnluX_v2Wae91mL68vbZbA2_eNuJYzR4ARwQYd6BmUXz3K3i_jE8TlZ-TKUXIDP1X2yGoJ1wVcbJb1mu6oY-RFvWWkIEEwxx0a2TIZ6P27rVYY-blwRwryaMgPKeniL3Yx4T4TewxoeGgfcrJE3MKZqyUIcKHVuXrHWPDAkCS3PnIrvqYSKdS2al9ZuQC_iJR73t59otEV9guWBAuzVibjCCh90HVDDqhXzC4Kv0elyBk8_oM72kJjAkwEmSrRRfau85IspI_ZQcatpipqwX_tpjbfMHwDHAz8PYH8UjTgGOqN2CoZnfpLxe5BUYZ9j94X0qw9yAPKzIDDBpA4KdUo3YTZgbkLyFCPKryy5l6sbcM3ZuHao4jlWQrLB3ccrg7lXJ7QIY4mWzhwnERh41FkengTLZ83owVH3Gg8jV5XfwdkLptcv2DMbKjJtYL2GTd75ABVA29NmMnItsCGqr-LwtLKFjrTUlZof-hcTU04nbsvHlCtc5NMAhq6IC7Af0-ImcNB2bWEsnuCxp4yKdqdFHo6H-jhYymicG2Jek_YvyUbJQ2FZXiIEoKmPQCY5V7tMect0DbLhLnm5D6xtmxeDmYuxewOfnGIsBDdOozAQpFJqyXcicOlXuXEjP3X2IJPNdeTWZBOvtjYATH5IUnCL2hkfSb5yOAOabroA8EPzpgyGH0rc17j6RkkzeuZDJpQfp1wjSs4uHTZvZfhNL2ynDQxvMQH2xLvOoYLXaztyBZ_ppleo0BEltwDv-2Y-AGp5EUI6KlPdiQ_quxwYjurbQ9ppmVsy7JMGAVX3TTsX1LbC4uzGn4eiYgXBO1LgWLU4sgGEqJjfdj86en9W-L8uQ_-WlZeYhgWpVZ0wXFtBBu7Xk-bYAPZM_Q_7rdaOQGCMc3q0OmdpmRcqJEvQJge4xuVxAYM_OTFFZIPTAz9fCvVVi2Ad0-gRGcC-oTP67Cp8_6vsa3Y8q4XUzOHOnRCJ5V51tD_FtqeOc5X3YbOl2eqIENJ4CF9BU2NBwyMV2mzpgdKaTSGRrSpxAVYlXWq9tvc75L8oSSblFfQURpaKN7KmyXiY2QQQMJAYS37lmvVNAw8JbpESnxNA37IsveDmAv4EMmlQvM0luS3xyM1HUkYh2xA_Qkle5cn-q7GcS9PLrA5zjnyfQuSxbvyIWNcUH1FTbxFm3SszR9-qjULXPc372M_aAZz0OsV_LNmB4x80TNSXwywjBPz97nayRYnGRkHW6CQNoXEZXbzi1o6M52caGuF8hChWjZoup84TtPDRamPvDyEIEueT4yWbLYlxVTK9y4sKx5TBDVIbJgJkRfwvUFcg7paSjbTeHBt6EAekwy_Eu_t7TNv4IRc8U0_dMDuU2LFDfzzTffqY1MBpy8EE0Dj6ycC1ItVHNj1R0S5-V61WyQX52HuN4TJCpogND5-jYPJvsTEzx2MK127FeK9UyeS36nA68uQwalbCYdzLnG1qX-2-jJYdWtw5FAN2FQKkiJ1-k2mScph6i9I214oHxoBqIvvTEvkUSwGEfg0jqgGDaFGMNyluqigZ853iLe6SF4O2scXDGUY5GqPETCN2gtvDkQU-VRncTOFOjXYSopAOXr3gPkW-ognmgDlSzAXLgNe9MTS1gGGjQS5b-LPP6tUgPu6Jx-O3pNYiZABoA0e3e1XiKdhwA2wOMRyGxubDqOgVa7CgejrqL85mGNDgb9r2X7KJ1VmyaU6W3KYkPgeQzWHjLYznAXkWYwJrT2B54kmy8V85ihzIvxIPL9jPWfmkNWkHzOkKmTaR5-uas2hKT5eOcMZgLn7z2u--AVG1l7csfjV4T3Z2jJqtJO7aONKf2CCP3S0HQiQ7qCM7Ghly426DACIJ3qz8TN2QYf4XsrPB9IJS4X9SyWnAsDPd-Q1NxdIFvri_4JX5mj6qKsk_H5ObhuqD38wmS-qbIqzXBNaNfOagOwSQGDYVgGazfWBBLy3GaWk2J1yghT-QwA0Iv8F0iGXRQLdafgRFPzMtd17zmgfSPC8bizs65D1FxOiUfDUIl-xhtWEB3X3YN4YFpVYbt4zdsKxJ4W70VDvlR_xlKtwhjgRdTJkot4DiJlm934iRukHp9lDqPejEaFhjGwAyIkM437_62o1eJVAlm_BhBtCjTTE2ZgbfVpmV3MiHL1_3qb8eAY57NxV7fg0OVQmt_rSL7FHxGSgWnXMrHi3SvloE9w31OJtfRlI2Rf9qLGSYfR3jKnJcJ-RxcJKjGbtlrgbnW4EKSdTaMbAH95CkV9O8DlV-SqqZCkrNtlgb6ED2rbNX6zObCWbKx-zkC9soZqrZ11K3W9_EY9QMIBcPQr0wAjnvtvg0G5RpFuK98MKx309azLpajldPyMvY3ChN_AtXOeakLC8vcuk_X5ydnPL5xUbgy5u8Fip0UVebVJ9mgmz_OCncNhRAQmEDECjbAvL3aG4GmJzGKTDL7SSHuPyibEJZu7sFSRKKmpQZp4pi0wtSr2thoFaHL86D46RqS4_U1yDATw3Yz0fYHMUEGqnKafCKnUPgXxACMCJNArIs92sjUOycNCs6AicSi9d39Wn_p71DHcWw1mXJHtZWz0lpZjY9t6CjpspbnH5EnecNeI1dc3shl1weUfujNiDdtUKsvzeOrTTgtv_TiIzMNypHHcvyiNu2sDFyGOZPvCMvBTQw_FDuifpd5hzzqG84ps71eJ5U1thSadIcQT_NGKamPDZNmW6cc7ZMKpj9rr8Qln2WJIBoJcRFBNgEb8a-fSLjM68XM1yPtPfVPmq7_NjZ2xOItmBpd5BpAZP_-NH7xG1CV4LfERcuC_szUSwGmDbHyf8uy_KjQZjwKhjmXvMfTWN2pYL8RM1EfG0sqtV6vhzq76wqmy-tiaeEz1XNNZn_aOJmyUSY4EBv8KjTLJQJxldpCFsTrjQ06Fl26N28tdAC-KIMbU1ADztLLARZpRtZtoVXJaKCXWKVCk7Kj6y3Tr8jqKw8wP-tZ-Csd90gSb0-dWVHSPjDJyARFi3wVNvxZheDidSUznKNSJcOXIbINALPYr9i_fieAnlP2gekX13bgxsguFGsi_VTzTKRWzIMM83rPVUSeGqC72yxusJZF2fGu8_QfxAZ4lnHv6-2CF6QV8tlphPzUMBHUL1xil3hj4sBGOReh1PtUN5TcPUFziQo-LV9bbFftY43FBtW9lSvjcgyxlymFs7HvaDWyIvg3GEBq-vn6YLH6ILMD7Z31AulFFH3GspAOtaNHeIt_TVr1tztHs3zHO5PBs0FUhzjoQZczfAlPi0r_EBOPzYTuci7xRA7TKPpV2Q3VC9kjNMUX4rhIG9Ktp6kME22JGLTqHg3OACySLZbAqLzHVzoVJnAI3aYz2GLIyVe1xAdtUcnsMcfND6ih1wFD-M9Bvd2YIlYIluQg9sQFUMnMjWgHyjSXd3eTfrIAPPtL7NvCeV_CrA8ryOVpD4f1Lv7o3jaB1BCdy0qSFuSbVVyHTjzjEGnp-4SYF_azIni4abNzSB4vcmUf6e01zJwRSKj0bX2LjnQqpuk62hjNDeOtJbFBnxLQt4cOXLfkHCri9U0b1q4CKedrSIkkdcYgOk9VT0cj_gQWAgV90W59N0p8d7tmFP3GQ7bRJy_1zt61I9j4mfUHUmitFe3LefRpXHXbbTD-wbTzbsSe90mEbc3TTYtQ6-TNRl9DceorX6ACEdxq-MTc3ps0DRbhVqIJe_VCdMRpi6sjqNGMbjV5nNvDJvFDicnpfnTBDddsUHg6StBShLr-ah_WzddsIYhd6jG50tA8qvYsb0IxabcGbtY7Ca2GvXa41xwX3_xt-VbY_w_Q8WhAmPLtVvT61pGazYN3ur6a9U7h-W_sqG8K3yDraQqslfP3budB2wCvFOOpO1nG_-5fWS7yBVqZIs10BnTIHzKasFpkEbVJrrk6flmxHef9qZULEWJ80LNsSnGrq0_cUN4PnNqy9ohybnUdzBJRpMLugDDRyN773BIBfF-LdT4UwEVER8GuDSaUeZgssLPTiZQWOhtrQB9QoM6MhZ5Zorv_tOD1mzta0FPjxatwB4tGHUST5KvmML1S27pS20if99Dc9KswXGeVNl27hPPTkTXJ_SGFJFS2hUD5f-hQnZjCWAXAKj60DNwVIOvkzzhaGSduHDtMEMGbJRQBDll09xfjCrf_eqq9qNVlkB0siD9YFTiATdU4aE8yw_q-MPIeAsCwuEkqN_KkOeJPrtMKAAXFCc12et7RP0PzAZW7bznrXHpAjJ0z0NoIsQ6DwcXPL4MWVuRqofxEws9PXc8MZobBGRJh2e9CO3ZpiVDQtdsvyGLnAWPLnCCMa9Ywmxt4APl_fABD9wo4I_-sFDzwO24LO45xQqhsDouPz3k50EV3-1uw3EXHRXGGG0q3UXYgecykfn_OHuhrusFzRpRX6fs_3AKYmY5pSN9ljCX8reEi8SP9-C1jcs_YxgsgiQWnRQpLAu9jkKanSYtJC21elTwwUEWzaRMjt0lZf_8AiLR46nbkD8lUD3oco74Qa6I6Jd02kvg_BGMddxkPY53TkIbQVdQaiHt588Vm3kJDForcdqByEF6XggJyjND6ErfI8SBMYMVCAXrnLJJiCdnftlgXiNyZPplfKhqJmnT8eRswxgKNd3I1GZvJE1iR2pe9V1uuzMaJMqzbEN2XTwVd6ry5jCJql1gTRa-7jyvbwgkwn4U41OmZaLvnXd63HE14VHMjhd50CHYzHxgblwUYAEAAA",
+      "expect": {
+        "accepted": true,
+        "part": {
+          "id": "b881fe1a845cfc8b",
+          "partIndex": 1,
+          "partTotal": 1,
+          "kind": "F",
+          "name": "随机 4 KiB.bin",
+          "nameBytes": 16,
+          "payloadHash": "6ec88197b8fbc074fe2356e92e83bc35197471d085eae307e0036d7ed729fc66",
+          "originalSize": 4096,
+          "data": "H4sIAAAAAAAACgEAEP_voY9U-5sWU2aSKjHFWHxepd_eC_GWTlCrXbBUtVZc97ifDBo7s3W093_Vw042hDId13b1DkAhScUiQU8qA2n-tLPuSIUQ_3pElss9-EqZcYsR4i7vnV-kaRnj9ZkQwFSYr2EznjsPdFGrxJOWBNT7PaS5ILBHIrJbsmqaHHPg-6FmkoE9c9clw5KYb239G8ITGOx18ciHgERvfCbJ2xrLohdIuUE290G56ifqg6tZjQe-2pMkDYH0Oq-Abo3oT7nU3mbMj3Pt-F7Y3bCvmcV2PH7sM0JCtVsxBUL_F5yKR3Hv99AfkgbwPM4MSNdqqESYGHC4ZVTKHmmc-kUaJjdzpruRZS1w2jHjVWitqa3LjaXjBuP0BazTI14CWdzVes9oQB4LU3IIXx4nIg6h7w7OfHS_YNKqf7q83T2YCY90cU3BBHbNYzuGxA6dQfHKBsSxR16BsEdJPkI6plvMKbZNWmjkAU8NnLLiKnKLjT7VedWN6Vj5H9cuUTPAY-RmczmNeRzFTegjPGQl7_-kA5vVejyjF0H6MbLkSyngXaL681mGdEbwIMAf65TbI4IOEUbaxr8UTZ5WNfD9lpGwbNr4T3DjJScwHrOPy-AIVDL0Zt71bD7kBJ85rm1ltVGGXNgVP7VIpxo9vuwoAX4AQCn1dGNWsYAihzwg3wGrjbg12NxbE3Cxq_hN2o8_0UiLP0HECzTmQl4Zid-ecU7DnluX_v2Wae91mL68vbZbA2_eNuJYzR4ARwQYd6BmUXz3K3i_jE8TlZ-TKUXIDP1X2yGoJ1wVcbJb1mu6oY-RFvWWkIEEwxx0a2TIZ6P27rVYY-blwRwryaMgPKeniL3Yx4T4TewxoeGgfcrJE3MKZqyUIcKHVuXrHWPDAkCS3PnIrvqYSKdS2al9ZuQC_iJR73t59otEV9guWBAuzVibjCCh90HVDDqhXzC4Kv0elyBk8_oM72kJjAkwEmSrRRfau85IspI_ZQcatpipqwX_tpjbfMHwDHAz8PYH8UjTgGOqN2CoZnfpLxe5BUYZ9j94X0qw9yAPKzIDDBpA4KdUo3YTZgbkLyFCPKryy5l6sbcM3ZuHao4jlWQrLB3ccrg7lXJ7QIY4mWzhwnERh41FkengTLZ83owVH3Gg8jV5XfwdkLptcv2DMbKjJtYL2GTd75ABVA29NmMnItsCGqr-LwtLKFjrTUlZof-hcTU04nbsvHlCtc5NMAhq6IC7Af0-ImcNB2bWEsnuCxp4yKdqdFHo6H-jhYymicG2Jek_YvyUbJQ2FZXiIEoKmPQCY5V7tMect0DbLhLnm5D6xtmxeDmYuxewOfnGIsBDdOozAQpFJqyXcicOlXuXEjP3X2IJPNdeTWZBOvtjYATH5IUnCL2hkfSb5yOAOabroA8EPzpgyGH0rc17j6RkkzeuZDJpQfp1wjSs4uHTZvZfhNL2ynDQxvMQH2xLvOoYLXaztyBZ_ppleo0BEltwDv-2Y-AGp5EUI6KlPdiQ_quxwYjurbQ9ppmVsy7JMGAVX3TTsX1LbC4uzGn4eiYgXBO1LgWLU4sgGEqJjfdj86en9W-L8uQ_-WlZeYhgWpVZ0wXFtBBu7Xk-bYAPZM_Q_7rdaOQGCMc3q0OmdpmRcqJEvQJge4xuVxAYM_OTFFZIPTAz9fCvVVi2Ad0-gRGcC-oTP67Cp8_6vsa3Y8q4XUzOHOnRCJ5V51tD_FtqeOc5X3YbOl2eqIENJ4CF9BU2NBwyMV2mzpgdKaTSGRrSpxAVYlXWq9tvc75L8oSSblFfQURpaKN7KmyXiY2QQQMJAYS37lmvVNAw8JbpESnxNA37IsveDmAv4EMmlQvM0luS3xyM1HUkYh2xA_Qkle5cn-q7GcS9PLrA5zjnyfQuSxbvyIWNcUH1FTbxFm3SszR9-qjULXPc372M_aAZz0OsV_LNmB4x80TNSXwywjBPz97nayRYnGRkHW6CQNoXEZXbzi1o6M52caGuF8hChWjZoup84TtPDRamPvDyEIEueT4yWbLYlxVTK9y4sKx5TBDVIbJgJkRfwvUFcg7paSjbTeHBt6EAekwy_Eu_t7TNv4IRc8U0_dMDuU2LFDfzzTffqY1MBpy8EE0Dj6ycC1ItVHNj1R0S5-V61WyQX52HuN4TJCpogND5-jYPJvsTEzx2MK127FeK9UyeS36nA68uQwalbCYdzLnG1qX-2-jJYdWtw5FAN2FQKkiJ1-k2mScph6i9I214oHxoBqIvvTEvkUSwGEfg0jqgGDaFGMNyluqigZ853iLe6SF4O2scXDGUY5GqPETCN2gtvDkQU-VRncTOFOjXYSopAOXr3gPkW-ognmgDlSzAXLgNe9MTS1gGGjQS5b-LPP6tUgPu6Jx-O3pNYiZABoA0e3e1XiKdhwA2wOMRyGxubDqOgVa7CgejrqL85mGNDgb9r2X7KJ1VmyaU6W3KYkPgeQzWHjLYznAXkWYwJrT2B54kmy8V85ihzIvxIPL9jPWfmkNWkHzOkKmTaR5-uas2hKT5eOcMZgLn7z2u--AVG1l7csfjV4T3Z2jJqtJO7aONKf2CCP3S0HQiQ7qCM7Ghly426DACIJ3qz8TN2QYf4XsrPB9IJS4X9SyWnAsDPd-Q1NxdIFvri_4JX5mj6qKsk_H5ObhuqD38wmS-qbIqzXBNaNfOagOwSQGDYVgGazfWBBLy3GaWk2J1yghT-QwA0Iv8F0iGXRQLdafgRFPzMtd17zmgfSPC8bizs65D1FxOiUfDUIl-xhtWEB3X3YN4YFpVYbt4zdsKxJ4W70VDvlR_xlKtwhjgRdTJkot4DiJlm934iRukHp9lDqPejEaFhjGwAyIkM437_62o1eJVAlm_BhBtCjTTE2ZgbfVpmV3MiHL1_3qb8eAY57NxV7fg0OVQmt_rSL7FHxGSgWnXMrHi3SvloE9w31OJtfRlI2Rf9qLGSYfR3jKnJcJ-RxcJKjGbtlrgbnW4EKSdTaMbAH95CkV9O8DlV-SqqZCkrNtlgb6ED2rbNX6zObCWbKx-zkC9soZqrZ11K3W9_EY9QMIBcPQr0wAjnvtvg0G5RpFuK98MKx309azLpajldPyMvY3ChN_AtXOeakLC8vcuk_X5ydnPL5xUbgy5u8Fip0UVebVJ9mgmz_OCncNhRAQmEDECjbAvL3aG4GmJzGKTDL7SSHuPyibEJZu7sFSRKKmpQZp4pi0wtSr2thoFaHL86D46RqS4_U1yDATw3Yz0fYHMUEGqnKafCKnUPgXxACMCJNArIs92sjUOycNCs6AicSi9d39Wn_p71DHcWw1mXJHtZWz0lpZjY9t6CjpspbnH5EnecNeI1dc3shl1weUfujNiDdtUKsvzeOrTTgtv_TiIzMNypHHcvyiNu2sDFyGOZPvCMvBTQw_FDuifpd5hzzqG84ps71eJ5U1thSadIcQT_NGKamPDZNmW6cc7ZMKpj9rr8Qln2WJIBoJcRFBNgEb8a-fSLjM68XM1yPtPfVPmq7_NjZ2xOItmBpd5BpAZP_-NH7xG1CV4LfERcuC_szUSwGmDbHyf8uy_KjQZjwKhjmXvMfTWN2pYL8RM1EfG0sqtV6vhzq76wqmy-tiaeEz1XNNZn_aOJmyUSY4EBv8KjTLJQJxldpCFsTrjQ06Fl26N28tdAC-KIMbU1ADztLLARZpRtZtoVXJaKCXWKVCk7Kj6y3Tr8jqKw8wP-tZ-Csd90gSb0-dWVHSPjDJyARFi3wVNvxZheDidSUznKNSJcOXIbINALPYr9i_fieAnlP2gekX13bgxsguFGsi_VTzTKRWzIMM83rPVUSeGqC72yxusJZF2fGu8_QfxAZ4lnHv6-2CF6QV8tlphPzUMBHUL1xil3hj4sBGOReh1PtUN5TcPUFziQo-LV9bbFftY43FBtW9lSvjcgyxlymFs7HvaDWyIvg3GEBq-vn6YLH6ILMD7Z31AulFFH3GspAOtaNHeIt_TVr1tztHs3zHO5PBs0FUhzjoQZczfAlPi0r_EBOPzYTuci7xRA7TKPpV2Q3VC9kjNMUX4rhIG9Ktp6kME22JGLTqHg3OACySLZbAqLzHVzoVJnAI3aYz2GLIyVe1xAdtUcnsMcfND6ih1wFD-M9Bvd2YIlYIluQg9sQFUMnMjWgHyjSXd3eTfrIAPPtL7NvCeV_CrA8ryOVpD4f1Lv7o3jaB1BCdy0qSFuSbVVyHTjzjEGnp-4SYF_azIni4abNzSB4vcmUf6e01zJwRSKj0bX2LjnQqpuk62hjNDeOtJbFBnxLQt4cOXLfkHCri9U0b1q4CKedrSIkkdcYgOk9VT0cj_gQWAgV90W59N0p8d7tmFP3GQ7bRJy_1zt61I9j4mfUHUmitFe3LefRpXHXbbTD-wbTzbsSe90mEbc3TTYtQ6-TNRl9DceorX6ACEdxq-MTc3ps0DRbhVqIJe_VCdMRpi6sjqNGMbjV5nNvDJvFDicnpfnTBDddsUHg6StBShLr-ah_WzddsIYhd6jG50tA8qvYsb0IxabcGbtY7Ca2GvXa41xwX3_xt-VbY_w_Q8WhAmPLtVvT61pGazYN3ur6a9U7h-W_sqG8K3yDraQqslfP3budB2wCvFOOpO1nG_-5fWS7yBVqZIs10BnTIHzKasFpkEbVJrrk6flmxHef9qZULEWJ80LNsSnGrq0_cUN4PnNqy9ohybnUdzBJRpMLugDDRyN773BIBfF-LdT4UwEVER8GuDSaUeZgssLPTiZQWOhtrQB9QoM6MhZ5Zorv_tOD1mzta0FPjxatwB4tGHUST5KvmML1S27pS20if99Dc9KswXGeVNl27hPPTkTXJ_SGFJFS2hUD5f-hQnZjCWAXAKj60DNwVIOvkzzhaGSduHDtMEMGbJRQBDll09xfjCrf_eqq9qNVlkB0siD9YFTiATdU4aE8yw_q-MPIeAsCwuEkqN_KkOeJPrtMKAAXFCc12et7RP0PzAZW7bznrXHpAjJ0z0NoIsQ6DwcXPL4MWVuRqofxEws9PXc8MZobBGRJh2e9CO3ZpiVDQtdsvyGLnAWPLnCCMa9Ywmxt4APl_fABD9wo4I_-sFDzwO24LO45xQqhsDouPz3k50EV3-1uw3EXHRXGGG0q3UXYgecykfn_OHuhrusFzRpRX6fs_3AKYmY5pSN9ljCX8reEi8SP9-C1jcs_YxgsgiQWnRQpLAu9jkKanSYtJC21elTwwUEWzaRMjt0lZf_8AiLR46nbkD8lUD3oco74Qa6I6Jd02kvg_BGMddxkPY53TkIbQVdQaiHt588Vm3kJDForcdqByEF6XggJyjND6ErfI8SBMYMVCAXrnLJJiCdnftlgXiNyZPplfKhqJmnT8eRswxgKNd3I1GZvJE1iR2pe9V1uuzMaJMqzbEN2XTwVd6ry5jCJql1gTRa-7jyvbwgkwn4U41OmZaLvnXd63HE14VHMjhd50CHYzHxgblwUYAEAAA"
+        }
+      }
+    },
+    {
+      "id": "parse.valid.files.empty-name",
+      "description": "来自 enc.files.empty-name 的第一块；完整字段值与类型应一致",
+      "text": "@@XCB1|ID=35c057663febad48|P=1|N=1|T=F|NM=|SM=a4d7070d604195f44c5750cf5f2043f633b1dd4fba1d2c8ce1564f8701208779|SZ=17|Z=G|D=H4sIAAAAAAAACtvox6h2XO_DLjm7AuFa6y8b_ACXTn6yEQAAAA",
+      "expect": {
+        "accepted": true,
+        "part": {
+          "id": "35c057663febad48",
+          "partIndex": 1,
+          "partTotal": 1,
+          "kind": "F",
+          "name": "",
+          "nameBytes": 0,
+          "payloadHash": "a4d7070d604195f44c5750cf5f2043f633b1dd4fba1d2c8ce1564f8701208779",
+          "originalSize": 17,
+          "data": "H4sIAAAAAAAACtvox6h2XO_DLjm7AuFa6y8b_ACXTn6yEQAAAA"
+        }
+      }
+    },
+    {
+      "id": "parse.valid.files.unicode-name",
+      "description": "来自 enc.files.unicode-name 的第一块；完整字段值与类型应一致",
+      "text": "@@XCB1|ID=2815a41f8c267395|P=1|N=1|T=F|NM=6LWE5paZIOWMhe-8iOe7iOeJiO-8ifCfk6Yuemlw|SM=0d40a58f3361a32d6c94c73453bf8006392f2d0193a549ac6b943905e06dd5eb|SZ=257|Z=G|D=H4sIAAAAAAAACgEBAf7-jpH0MqR9GCqj0uGS-eX0inEWBS9UIAlxSFv_X2tooWEhs2bYDQtG4SQtfPqAaIpjfhgpwn9lsdtMgOid_FvZLt23dHNQQZrMmMxyou8xWYK4N8UdXiQ-AtCSv1J-jKhvLcw7w9O0loIErqrIqqKj9JbtP3sr0HryXMzOKhiXMkqKCd9DlwAvczBbPxRIzZXRncCjlExEfBNKX2rnJ4mjEh5o7jJ_IJR785rHD2YI6llk0R3Lv0rEuQFbwkG8EQjXmKHqt4PPnprU7V8s9ohSJteJnFFNslVFn_dClKEHt3Y9xlwnxIo6mEwv6TCx4NcYriu3kJEp9RIXHRnAW9eD26nzoFsFAQEAAA",
+      "expect": {
+        "accepted": true,
+        "part": {
+          "id": "2815a41f8c267395",
+          "partIndex": 1,
+          "partTotal": 1,
+          "kind": "F",
+          "name": "资料 包（终版）\uD83D\uDCE6.zip",
+          "nameBytes": 30,
+          "payloadHash": "0d40a58f3361a32d6c94c73453bf8006392f2d0193a549ac6b943905e06dd5eb",
+          "originalSize": 257,
+          "data": "H4sIAAAAAAAACgEBAf7-jpH0MqR9GCqj0uGS-eX0inEWBS9UIAlxSFv_X2tooWEhs2bYDQtG4SQtfPqAaIpjfhgpwn9lsdtMgOid_FvZLt23dHNQQZrMmMxyou8xWYK4N8UdXiQ-AtCSv1J-jKhvLcw7w9O0loIErqrIqqKj9JbtP3sr0HryXMzOKhiXMkqKCd9DlwAvczBbPxRIzZXRncCjlExEfBNKX2rnJ4mjEh5o7jJ_IJR785rHD2YI6llk0R3Lv0rEuQFbwkG8EQjXmKHqt4PPnprU7V8s9ohSJteJnFFNslVFn_dClKEHt3Y9xlwnxIo6mEwv6TCx4NcYriu3kJEp9RIXHRnAW9eD26nzoFsFAQEAAA"
+        }
+      }
+    },
+    {
+      "id": "parse.valid.files.long-name",
+      "description": "来自 enc.files.long-name 的第一块；完整字段值与类型应一致",
+      "text": "@@XCB1|ID=c16c54df8cd34dfe|P=1|N=1|T=F|NM=6LaF6ZW_5paH5Lu25ZCNX-axieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxieaxifCfk44gICAudHh0|SM=e158957f0a198ce7d2d9595434d8cd3b4cecfc958d20b6af8440786193038376|SZ=64|Z=G|D=H4sIAAAAAAAACgFAAL__Hz1rp9qIBdUTJHkOBPnrMWlV9c-JBePDI5glClWdUj0pO_BMeoq61iNbHG8_mHth1iFOQTQKTYoa_19sP2M4bDdcETZAAAAA",
+      "expect": {
+        "accepted": true,
+        "part": {
+          "id": "c16c54df8cd34dfe",
+          "partIndex": 1,
+          "partTotal": 1,
+          "kind": "F",
+          "name": "超长文件名_汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉汉\uD83D\uDCCE   .txt",
+          "nameBytes": 297,
+          "payloadHash": "e158957f0a198ce7d2d9595434d8cd3b4cecfc958d20b6af8440786193038376",
+          "originalSize": 64,
+          "data": "H4sIAAAAAAAACgFAAL__Hz1rp9qIBdUTJHkOBPnrMWlV9c-JBePDI5glClWdUj0pO_BMeoq61iNbHG8_mHth1iFOQTQKTYoa_19sP2M4bDdcETZAAAAA"
+        }
+      }
+    },
+    {
+      "id": "parse.valid.name.metadata-characters",
+      "description": "来自 enc.name.metadata-characters 的第一块；完整字段值与类型应一致",
+      "text": "@@XCB1|ID=cc3cd6e59212d7d2|P=1|N=1|T=T|NM=YS9iXGM6ZAAuLgkudHh0|SM=1878533c325f953e90871117518288b603e84710825170bbf251dc872f8e9f88|SZ=13|Z=G|D=H4sIAAAAAAAACstNLUlMSSxJVMjPy6kEAIcymUANAAAA",
+      "expect": {
+        "accepted": true,
+        "part": {
+          "id": "cc3cd6e59212d7d2",
+          "partIndex": 1,
+          "partTotal": 1,
+          "kind": "T",
+          "name": "a/b\\c:d\u0000..\t.txt",
+          "nameBytes": 15,
+          "payloadHash": "1878533c325f953e90871117518288b603e84710825170bbf251dc872f8e9f88",
+          "originalSize": 13,
+          "data": "H4sIAAAAAAAACstNLUlMSSxJVMjPy6kEAIcymUANAAAA"
+        }
+      }
+    },
+    {
+      "id": "parse.valid.files.zeros-8k",
+      "description": "来自 enc.files.zeros-8k 的第一块；完整字段值与类型应一致",
+      "text": "@@XCB1|ID=81d18574ad1c8a58|P=1|N=1|T=F|NM=5YWo6Zu2IDhLaUIuYmlu|SM=9f1dcbc35c350d6027f98be0f5c8b43b42ca52b7604459c0c42be3aa88913d47|SZ=8192|Z=G|D=H4sIAAAAAAAACu3BAQ0AAADCoPdPbQ43oAAAAAAAAACAdwOUmfTYACAAAA",
+      "expect": {
+        "accepted": true,
+        "part": {
+          "id": "81d18574ad1c8a58",
+          "partIndex": 1,
+          "partTotal": 1,
+          "kind": "F",
+          "name": "全零 8KiB.bin",
+          "nameBytes": 15,
+          "payloadHash": "9f1dcbc35c350d6027f98be0f5c8b43b42ca52b7604459c0c42be3aa88913d47",
+          "originalSize": 8192,
+          "data": "H4sIAAAAAAAACu3BAQ0AAADCoPdPbQ43oAAAAAAAAACAdwOUmfTYACAAAA"
+        }
+      }
+    },
+    {
+      "id": "parse.valid.image.png-1x1",
+      "description": "来自 enc.image.png-1x1 的第一块；完整字段值与类型应一致",
+      "text": "@@XCB1|ID=563f73dfd466c851|P=1|N=1|T=I|NM=5YOP57SgIDHDlzEucG5n|SM=c2153f77e11087fcb078ae38527fa83bef29791e3700e30cc87fec4405a66d0f|SZ=70|Z=G|D=H4sIAAAAAAAACusM8HPn5ZLiYmBg4PX0cAkC0owgzMEGJOVFj3SCJVwcQyrmJCcAAZDLysC49JurA5DF4Onq57LOKaEJAEngeqFGAAAA",
+      "expect": {
+        "accepted": true,
+        "part": {
+          "id": "563f73dfd466c851",
+          "partIndex": 1,
+          "partTotal": 1,
+          "kind": "I",
+          "name": "像素 1×1.png",
+          "nameBytes": 15,
+          "payloadHash": "c2153f77e11087fcb078ae38527fa83bef29791e3700e30cc87fec4405a66d0f",
+          "originalSize": 70,
+          "data": "H4sIAAAAAAAACusM8HPn5ZLiYmBg4PX0cAkC0owgzMEGJOVFj3SCJVwcQyrmJCcAAZDLysC49JurA5DF4Onq57LOKaEJAEngeqFGAAAA"
+        }
+      }
+    },
+    {
+      "id": "parse.valid.image.jpeg-1x1",
+      "description": "来自 enc.image.jpeg-1x1 的第一块；完整字段值与类型应一致",
+      "text": "@@XCB1|ID=24a4574e3899babb|P=1|N=1|T=I|NM=54Wn54mHIDHDlzEuanBn|SM=64612ed9c33b31d015c973669d7c96ad98389bdfbb6f0ff0e9a129796c11fb04|SZ=631|Z=G|D=H4sIAAAAAAAACvt_4_8DBgEvN083BkZGBgZGIGT4f5vBmYGZiQmEgIAFiFg5WFlZWFi52NnZOHi4eHi4ubi5efmEBHj5BPm4uQXEBASFRURFRXn4xSXERCSERERFQIYwMgP1sLBysrJyivBy84qQDP4fYBDkADmKmVGJgUmQkVmQ8f8RBnmgO1kZwYABChiZgG5kY-fg5OIGKtgqwMDEyMzMxMIMcjVQthYoz8AiyCqkaOjIJhyYyK5UKGLUOHEhh7LTxoOiQRc_qBgnFTVxcomJS0hKqaqpa2hqmZiamVtYWjm7uLq5e3h6BYeEhoVHREYlp6SmpWdkZhWXlJaVV1RWNbe0trV3dHZNmjxl6rTpM2bOWrR4ydJly1esXLVp85at27bv2Lnr0OEjR48dP3Hy1KXLV65eu37j5q2Hjx4_efrs-YuXrz5--vzl67fvP37-AvmLkYEZ4i24z9D8JQj0FxMLCzMLO8hfjEzlIAWCLKyKhmxCjoHsiYXCSkaNHCJOExduPMipbBz0QTSp6CKXmIrJQ9WPIK-BfUacx5rI8hncYwh_3WLgYWYERh6zIIM9w9_gRV0azP9vAgBXniG5dwIAAA",
+      "expect": {
+        "accepted": true,
+        "part": {
+          "id": "24a4574e3899babb",
+          "partIndex": 1,
+          "partTotal": 1,
+          "kind": "I",
+          "name": "照片 1×1.jpg",
+          "nameBytes": 15,
+          "payloadHash": "64612ed9c33b31d015c973669d7c96ad98389bdfbb6f0ff0e9a129796c11fb04",
+          "originalSize": 631,
+          "data": "H4sIAAAAAAAACvt_4_8DBgEvN083BkZGBgZGIGT4f5vBmYGZiQmEgIAFiFg5WFlZWFi52NnZOHi4eHi4ubi5efmEBHj5BPm4uQXEBASFRURFRXn4xSXERCSERERFQIYwMgP1sLBysrJyivBy84qQDP4fYBDkADmKmVGJgUmQkVmQ8f8RBnmgO1kZwYABChiZgG5kY-fg5OIGKtgqwMDEyMzMxMIMcjVQthYoz8AiyCqkaOjIJhyYyK5UKGLUOHEhh7LTxoOiQRc_qBgnFTVxcomJS0hKqaqpa2hqmZiamVtYWjm7uLq5e3h6BYeEhoVHREYlp6SmpWdkZhWXlJaVV1RWNbe0trV3dHZNmjxl6rTpM2bOWrR4ydJly1esXLVp85at27bv2Lnr0OEjR48dP3Hy1KXLV65eu37j5q2Hjx4_efrs-YuXrz5--vzl67fvP37-AvmLkYEZ4i24z9D8JQj0FxMLCzMLO8hfjEzlIAWCLKyKhmxCjoHsiYXCSkaNHCJOExduPMipbBz0QTSp6CKXmIrJQ9WPIK-BfUacx5rI8hncYwh_3WLgYWYERh6zIIM9w9_gRV0azP9vAgBXniG5dwIAAA"
+        }
+      }
+    },
+    {
+      "id": "parse.valid.threshold.base-single",
+      "description": "来自 enc.threshold.base-single 的第一块；完整字段值与类型应一致",
+      "text": "@@XCB1|ID=435ae50388ec951d|P=1|N=1|T=F|NM=6ZiI5YC8IOi-ueeVjC5iaW4|SM=eaad704ead989e58830c4c7c4ba13636b0fff0ce2512e4466189fb7d351d8485|SZ=128|Z=G|D=H4sIAAAAAAAACgGAAH__8eiMbGHBaaNBHaoNeD-MYztVpXrQ1VWSuMwHtyzjPIs4mfuxRb18HimKW5vsBTeV4Wx2fQR3UeDALxXVtl9Pn_0A7ziRN2UVW4GAVLpNp863CvHtqC0R8GqV6m8iDCoCUh4Hyqocn2FQcF6mq_4NZ-LjTjR5vi9VqWuq0DyANUFln9fxgAAAAA",
+      "expect": {
+        "accepted": true,
+        "part": {
+          "id": "435ae50388ec951d",
+          "partIndex": 1,
+          "partTotal": 1,
+          "kind": "F",
+          "name": "阈值 边界.bin",
+          "nameBytes": 17,
+          "payloadHash": "eaad704ead989e58830c4c7c4ba13636b0fff0ce2512e4466189fb7d351d8485",
+          "originalSize": 128,
+          "data": "H4sIAAAAAAAACgGAAH__8eiMbGHBaaNBHaoNeD-MYztVpXrQ1VWSuMwHtyzjPIs4mfuxRb18HimKW5vsBTeV4Wx2fQR3UeDALxXVtl9Pn_0A7ziRN2UVW4GAVLpNp863CvHtqC0R8GqV6m8iDCoCUh4Hyqocn2FQcF6mq_4NZ-LjTjR5vi9VqWuq0DyANUFln9fxgAAAAA"
+        }
+      }
+    },
+    {
+      "id": "parse.valid.threshold.equal",
+      "description": "来自 enc.threshold.equal 的第一块；完整字段值与类型应一致",
+      "text": "@@XCB1|ID=09a27ab5296f39e4|P=1|N=1|T=F|NM=6ZiI5YC8IOi-ueeVjC5iaW4|SM=eaad704ead989e58830c4c7c4ba13636b0fff0ce2512e4466189fb7d351d8485|SZ=128|Z=G|D=H4sIAAAAAAAACgGAAH__8eiMbGHBaaNBHaoNeD-MYztVpXrQ1VWSuMwHtyzjPIs4mfuxRb18HimKW5vsBTeV4Wx2fQR3UeDALxXVtl9Pn_0A7ziRN2UVW4GAVLpNp863CvHtqC0R8GqV6m8iDCoCUh4Hyqocn2FQcF6mq_4NZ-LjTjR5vi9VqWuq0DyANUFln9fxgAAAAA",
+      "expect": {
+        "accepted": true,
+        "part": {
+          "id": "09a27ab5296f39e4",
+          "partIndex": 1,
+          "partTotal": 1,
+          "kind": "F",
+          "name": "阈值 边界.bin",
+          "nameBytes": 17,
+          "payloadHash": "eaad704ead989e58830c4c7c4ba13636b0fff0ce2512e4466189fb7d351d8485",
+          "originalSize": 128,
+          "data": "H4sIAAAAAAAACgGAAH__8eiMbGHBaaNBHaoNeD-MYztVpXrQ1VWSuMwHtyzjPIs4mfuxRb18HimKW5vsBTeV4Wx2fQR3UeDALxXVtl9Pn_0A7ziRN2UVW4GAVLpNp863CvHtqC0R8GqV6m8iDCoCUh4Hyqocn2FQcF6mq_4NZ-LjTjR5vi9VqWuq0DyANUFln9fxgAAAAA"
+        }
+      }
+    },
+    {
+      "id": "parse.valid.threshold.plus-one",
+      "description": "来自 enc.threshold.plus-one 的第一块；完整字段值与类型应一致",
+      "text": "@@XCB1|ID=8e86793e4c53293b|P=1|N=1|T=F|NM=6ZiI5YC8IOi-ueeVjC5iaW4|SM=eaad704ead989e58830c4c7c4ba13636b0fff0ce2512e4466189fb7d351d8485|SZ=128|Z=G|D=H4sIAAAAAAAACgGAAH__8eiMbGHBaaNBHaoNeD-MYztVpXrQ1VWSuMwHtyzjPIs4mfuxRb18HimKW5vsBTeV4Wx2fQR3UeDALxXVtl9Pn_0A7ziRN2UVW4GAVLpNp863CvHtqC0R8GqV6m8iDCoCUh4Hyqocn2FQcF6mq_4NZ-LjTjR5vi9VqWuq0DyANUFln9fxgAAAAA",
+      "expect": {
+        "accepted": true,
+        "part": {
+          "id": "8e86793e4c53293b",
+          "partIndex": 1,
+          "partTotal": 1,
+          "kind": "F",
+          "name": "阈值 边界.bin",
+          "nameBytes": 17,
+          "payloadHash": "eaad704ead989e58830c4c7c4ba13636b0fff0ce2512e4466189fb7d351d8485",
+          "originalSize": 128,
+          "data": "H4sIAAAAAAAACgGAAH__8eiMbGHBaaNBHaoNeD-MYztVpXrQ1VWSuMwHtyzjPIs4mfuxRb18HimKW5vsBTeV4Wx2fQR3UeDALxXVtl9Pn_0A7ziRN2UVW4GAVLpNp863CvHtqC0R8GqV6m8iDCoCUh4Hyqocn2FQcF6mq_4NZ-LjTjR5vi9VqWuq0DyANUFln9fxgAAAAA"
+        }
+      }
+    },
+    {
+      "id": "parse.valid.threshold.minus-one",
+      "description": "来自 enc.threshold.minus-one 的第一块；完整字段值与类型应一致",
+      "text": "@@XCB1|ID=30ca164254145654|P=1|N=4|T=F|NM=6ZiI5YC8IOi-ueeVjC5iaW4|SM=eaad704ead989e58830c4c7c4ba13636b0fff0ce2512e4466189fb7d351d8485|SZ=128|Z=G|D=H4sIAAAAAAAACgGAAH__8eiMbGHBaaNBHaoNeD-MYztVpXrQ1VWSuMwHtyzjPIs4",
+      "expect": {
+        "accepted": true,
+        "part": {
+          "id": "30ca164254145654",
+          "partIndex": 1,
+          "partTotal": 4,
+          "kind": "F",
+          "name": "阈值 边界.bin",
+          "nameBytes": 17,
+          "payloadHash": "eaad704ead989e58830c4c7c4ba13636b0fff0ce2512e4466189fb7d351d8485",
+          "originalSize": 128,
+          "data": "H4sIAAAAAAAACgGAAH__8eiMbGHBaaNBHaoNeD-MYztVpXrQ1VWSuMwHtyzjPIs4"
+        }
+      }
+    },
+    {
+      "id": "parse.valid.threshold.force-two-max-covers-data",
+      "description": "来自 enc.threshold.force-two-max-covers-data 的第一块；完整字段值与类型应一致",
+      "text": "@@XCB1|ID=a07457b660527402|P=1|N=2|T=F|NM=6ZiI5YC8IOi-ueeVjC5iaW4|SM=eaad704ead989e58830c4c7c4ba13636b0fff0ce2512e4466189fb7d351d8485|SZ=128|Z=G|D=H4sIAAAAAAAACgGAAH__8eiMbGHBaaNBHaoNeD-MYztVpXrQ1VWSuMwHtyzjPIs4mfuxRb18HimKW5vsBTeV4Wx2fQR3UeDALxXVt",
+      "expect": {
+        "accepted": true,
+        "part": {
+          "id": "a07457b660527402",
+          "partIndex": 1,
+          "partTotal": 2,
+          "kind": "F",
+          "name": "阈值 边界.bin",
+          "nameBytes": 17,
+          "payloadHash": "eaad704ead989e58830c4c7c4ba13636b0fff0ce2512e4466189fb7d351d8485",
+          "originalSize": 128,
+          "data": "H4sIAAAAAAAACgGAAH__8eiMbGHBaaNBHaoNeD-MYztVpXrQ1VWSuMwHtyzjPIs4mfuxRb18HimKW5vsBTeV4Wx2fQR3UeDALxXVt"
+        }
+      }
+    },
+    {
+      "id": "parse.valid.multi.two-parts-explicit-max",
+      "description": "来自 enc.multi.two-parts-explicit-max 的第一块；完整字段值与类型应一致",
+      "text": "@@XCB1|ID=f61c9847e7ed331a|P=1|N=2|T=F|NM=6ZiI5YC8IOi-ueeVjC5iaW4|SM=eaad704ead989e58830c4c7c4ba13636b0fff0ce2512e4466189fb7d351d8485|SZ=128|Z=G|D=H4sIAAAAAAAACgGAAH__8eiMbGHBaaNBHaoNeD-MYztVpXrQ1VWSuMwHtyzjPIs4mfuxRb18HimKW5vsBTeV4Wx2fQR3UeDALxXVt",
+      "expect": {
+        "accepted": true,
+        "part": {
+          "id": "f61c9847e7ed331a",
+          "partIndex": 1,
+          "partTotal": 2,
+          "kind": "F",
+          "name": "阈值 边界.bin",
+          "nameBytes": 17,
+          "payloadHash": "eaad704ead989e58830c4c7c4ba13636b0fff0ce2512e4466189fb7d351d8485",
+          "originalSize": 128,
+          "data": "H4sIAAAAAAAACgGAAH__8eiMbGHBaaNBHaoNeD-MYztVpXrQ1VWSuMwHtyzjPIs4mfuxRb18HimKW5vsBTeV4Wx2fQR3UeDALxXVt"
+        }
+      }
+    },
+    {
+      "id": "parse.valid.multi.n128-max",
+      "description": "来自 enc.multi.n128-max 的第一块；完整字段值与类型应一致",
+      "text": "@@XCB1|ID=f1a27ed4a1963586|P=1|N=128|T=F|NM=5Z2X5pWw5LiK6ZmQIDEyOC5iaW4|SM=f80c1bb2940abe2d781b07da68b07dde08746ce5c58f9d484cf62ff53d9bdf07|SZ=169|Z=G|D=H4",
+      "expect": {
+        "accepted": true,
+        "part": {
+          "id": "f1a27ed4a1963586",
+          "partIndex": 1,
+          "partTotal": 128,
+          "kind": "F",
+          "name": "块数上限 128.bin",
+          "nameBytes": 20,
+          "payloadHash": "f80c1bb2940abe2d781b07da68b07dde08746ce5c58f9d484cf62ff53d9bdf07",
+          "originalSize": 169,
+          "data": "H4"
+        }
+      }
+    },
+    {
+      "id": "parse.valid.whitespace-around",
+      "description": "首尾空格/CR/LF/TAB 应被忽略",
+      "text": " \r\n\t@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA\r\n\t ",
+      "expect": {
+        "accepted": true,
+        "part": {
+          "id": "2a26aae8638ff64e",
+          "partIndex": 1,
+          "partTotal": 1,
+          "kind": "T",
+          "name": "",
+          "nameBytes": 0,
+          "payloadHash": "21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888",
+          "originalSize": 24,
+          "data": "H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA"
+        }
+      }
+    },
+    {
+      "id": "parse.valid.whitespace-inside",
+      "description": "字段/值内部的空白字符在解析前全部移除",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=\nT|NM=|SM=21bc399a9dfaa159a66e7d1f30d9\n1fbdd36413daf99666c90f7475f13d5f6888|\nSZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIz\nsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": true,
+        "part": {
+          "id": "2a26aae8638ff64e",
+          "partIndex": 1,
+          "partTotal": 1,
+          "kind": "T",
+          "name": "",
+          "nameBytes": 0,
+          "payloadHash": "21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888",
+          "originalSize": 24,
+          "data": "H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA"
+        }
+      }
+    },
+    {
+      "id": "parse.valid.image-png-with-whitespace",
+      "description": "PNG 单块加首尾空白",
+      "text": "\r\n@@XCB1|ID=563f73dfd466c851|P=1|N=1|T=I|NM=5YOP57SgIDHDlzEucG5n|SM=c2153f77e11087fcb078ae38527fa83bef29791e3700e30cc87fec4405a66d0f|SZ=70|Z=G|D=H4sIAAAAAAAACusM8HPn5ZLiYmBg4PX0cAkC0owgzMEGJOVFj3SCJVwcQyrmJCcAAZDLysC49JurA5DF4Onq57LOKaEJAEngeqFGAAAA  \n",
+      "expect": {
+        "accepted": true,
+        "part": {
+          "id": "563f73dfd466c851",
+          "partIndex": 1,
+          "partTotal": 1,
+          "kind": "I",
+          "name": "像素 1×1.png",
+          "nameBytes": 15,
+          "payloadHash": "c2153f77e11087fcb078ae38527fa83bef29791e3700e30cc87fec4405a66d0f",
+          "originalSize": 70,
+          "data": "H4sIAAAAAAAACusM8HPn5ZLiYmBg4PX0cAkC0owgzMEGJOVFj3SCJVwcQyrmJCcAAZDLysC49JurA5DF4Onq57LOKaEJAEngeqFGAAAA"
+        }
+      }
+    },
+    {
+      "id": "parse.valid.multi-part-2",
+      "description": "多块信封的第 2 块同样可解析",
+      "text": "@@XCB1|ID=f61c9847e7ed331a|P=2|N=2|T=F|NM=6ZiI5YC8IOi-ueeVjC5iaW4|SM=eaad704ead989e58830c4c7c4ba13636b0fff0ce2512e4466189fb7d351d8485|SZ=128|Z=G|D=l9Pn_0A7ziRN2UVW4GAVLpNp863CvHtqC0R8GqV6m8iDCoCUh4Hyqocn2FQcF6mq_4NZ-LjTjR5vi9VqWuq0DyANUFln9fxgAAAAA",
+      "expect": {
+        "accepted": true,
+        "part": {
+          "id": "f61c9847e7ed331a",
+          "partIndex": 2,
+          "partTotal": 2,
+          "kind": "F",
+          "name": "阈值 边界.bin",
+          "nameBytes": 17,
+          "payloadHash": "eaad704ead989e58830c4c7c4ba13636b0fff0ce2512e4466189fb7d351d8485",
+          "originalSize": 128,
+          "data": "l9Pn_0A7ziRN2UVW4GAVLpNp863CvHtqC0R8GqV6m8iDCoCUh4Hyqocn2FQcF6mq_4NZ-LjTjR5vi9VqWuq0DyANUFln9fxgAAAAA"
+        }
+      }
+    },
+    {
+      "id": "parse.valid.data-noncanonical-tail",
+      "description": "D=AA：TryParse 只检查 base64url 字母表，不求值；C# 组装时才解码。严格 Rust 解码器可提前拒绝——记录为已知偏差",
+      "compatibilityClass": "csharp_accepts_strict_rust_may_reject",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=AA",
+      "expect": {
+        "accepted": true,
+        "part": {
+          "id": "2a26aae8638ff64e",
+          "partIndex": 1,
+          "partTotal": 1,
+          "kind": "T",
+          "name": "",
+          "nameBytes": 0,
+          "payloadHash": "21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888",
+          "originalSize": 24,
+          "data": "AA"
+        }
+      }
+    },
+    {
+      "id": "parse.valid.data-length-mod4-one-deferred",
+      "description": "D=A：字母表合法但长度 %4==1；C# TryParse 接受，组装时才失败",
+      "compatibilityClass": "csharp_accepts_strict_rust_may_reject",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=A",
+      "expect": {
+        "accepted": true,
+        "part": {
+          "id": "2a26aae8638ff64e",
+          "partIndex": 1,
+          "partTotal": 1,
+          "kind": "T",
+          "name": "",
+          "nameBytes": 0,
+          "payloadHash": "21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888",
+          "originalSize": 24,
+          "data": "A"
+        }
+      }
+    },
+    {
+      "id": "parse.valid.name-noncanonical-tail",
+      "description": "NM=AB：C# 宽松解码得到含一个 NUL 的 1 字节名字；严格 Rust base64url 可拒绝——已知偏差",
+      "compatibilityClass": "csharp_accepts_strict_rust_may_reject",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=AB|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": true,
+        "part": {
+          "id": "2a26aae8638ff64e",
+          "partIndex": 1,
+          "partTotal": 1,
+          "kind": "T",
+          "name": "\u0000",
+          "nameBytes": 1,
+          "payloadHash": "21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888",
+          "originalSize": 24,
+          "data": "H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA"
+        }
+      }
+    },
+    {
+      "id": "parse.invalid.null",
+      "description": "null 输入",
+      "text": null,
+      "expect": {
+        "accepted": false,
+        "error": "信封为空"
+      }
+    },
+    {
+      "id": "parse.invalid.empty",
+      "description": "空字符串",
+      "text": "",
+      "expect": {
+        "accepted": false,
+        "error": "信封为空"
+      }
+    },
+    {
+      "id": "parse.invalid.whitespace-only",
+      "description": "仅空白",
+      "text": " \r\n\t ",
+      "expect": {
+        "accepted": false,
+        "error": "信封为空"
+      }
+    },
+    {
+      "id": "parse.invalid.prefix-only",
+      "description": "只有前缀没有字段",
+      "text": "@@XCB1|",
+      "expect": {
+        "accepted": false,
+        "error": "信封字段缺失或顺序错误：缺少 ID="
+      }
+    },
+    {
+      "id": "parse.invalid.prefix-no-separator",
+      "description": "缺少前缀后的竖线",
+      "text": "@@XCB1",
+      "expect": {
+        "accepted": false,
+        "error": "不是剪贴桥信封（前缀不匹配）"
+      }
+    },
+    {
+      "id": "parse.invalid.wrong-version",
+      "description": "协议版本 XCB2 不支持",
+      "text": "@@XCB2|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "不是剪贴桥信封（前缀不匹配）"
+      }
+    },
+    {
+      "id": "parse.invalid.lowercase-scheme",
+      "description": "小写 xcb1 前缀",
+      "text": "@@xcb1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "不是剪贴桥信封（前缀不匹配）"
+      }
+    },
+    {
+      "id": "parse.invalid.wrong-sigil",
+      "description": "前缀 @XCB1 少一个 @",
+      "text": "@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "不是剪贴桥信封（前缀不匹配）"
+      }
+    },
+    {
+      "id": "parse.invalid.leading-text",
+      "description": "前缀前有非空白文字",
+      "text": "说明：@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "不是剪贴桥信封（前缀不匹配）"
+      }
+    },
+    {
+      "id": "parse.invalid.trailing-punctuation",
+      "description": "信封末尾有多余非空白字符",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA。",
+      "expect": {
+        "accepted": false,
+        "error": "字段 D 含非法字符（只允许 base64url：A-Z a-z 0-9 _ -）"
+      }
+    },
+    {
+      "id": "parse.invalid.trailing-separator",
+      "description": "末尾多余空字段 / 竖线",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA|",
+      "expect": {
+        "accepted": false,
+        "error": "信封末尾有多余字段"
+      }
+    },
+    {
+      "id": "parse.invalid.missing-id",
+      "description": "缺少字段 ID",
+      "text": "@@XCB1|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "信封字段缺失或顺序错误：缺少 ID="
+      }
+    },
+    {
+      "id": "parse.invalid.missing-p",
+      "description": "缺少字段 P",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "信封字段缺失或顺序错误：缺少 P="
+      }
+    },
+    {
+      "id": "parse.invalid.missing-n",
+      "description": "缺少字段 N",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "信封字段缺失或顺序错误：缺少 N="
+      }
+    },
+    {
+      "id": "parse.invalid.missing-t",
+      "description": "缺少字段 T",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "信封字段缺失或顺序错误：缺少 T="
+      }
+    },
+    {
+      "id": "parse.invalid.missing-nm",
+      "description": "缺少字段 NM",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "信封字段缺失或顺序错误：缺少 NM="
+      }
+    },
+    {
+      "id": "parse.invalid.missing-sm",
+      "description": "缺少字段 SM",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "信封字段缺失或顺序错误：缺少 SM="
+      }
+    },
+    {
+      "id": "parse.invalid.missing-sz",
+      "description": "缺少字段 SZ",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "信封字段缺失或顺序错误：缺少 SZ="
+      }
+    },
+    {
+      "id": "parse.invalid.missing-z",
+      "description": "缺少字段 Z",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "信封字段缺失或顺序错误：缺少 Z="
+      }
+    },
+    {
+      "id": "parse.invalid.missing-d",
+      "description": "缺少字段 D",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G",
+      "expect": {
+        "accepted": false,
+        "error": "信封字段缺失：缺少 Z 之后的分隔符"
+      }
+    },
+    {
+      "id": "parse.invalid.reorder-id-p",
+      "description": "字段顺序错误：ID 与 P 对调",
+      "text": "@@XCB1|P=1|ID=2a26aae8638ff64e|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "信封字段缺失或顺序错误：缺少 ID="
+      }
+    },
+    {
+      "id": "parse.invalid.reorder-d-before-z",
+      "description": "字段顺序错误：D 移到 Z 前",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA|Z=G",
+      "expect": {
+        "accepted": false,
+        "error": "信封字段缺失或顺序错误：缺少 Z="
+      }
+    },
+    {
+      "id": "parse.invalid.duplicate-d",
+      "description": "重复 D 字段",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "信封末尾有多余字段"
+      }
+    },
+    {
+      "id": "parse.invalid.duplicate-id",
+      "description": "首字段后重复 ID",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "信封字段缺失或顺序错误：缺少 P="
+      }
+    },
+    {
+      "id": "parse.invalid.extra-field",
+      "description": "在 D 前插入未知字段 X",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|X=1|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "信封字段缺失或顺序错误：缺少 D="
+      }
+    },
+    {
+      "id": "parse.invalid.wrong-field-name",
+      "description": "D 改名为 E（缺 D + 多 E）",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|E=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "信封字段缺失或顺序错误：缺少 D="
+      }
+    },
+    {
+      "id": "parse.invalid.empty-field-token",
+      "description": "中间出现空字段（连续 ||）",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1||T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "信封字段缺失或顺序错误：缺少 T="
+      }
+    },
+    {
+      "id": "parse.invalid.field-without-equals",
+      "description": "字段 O 缺少等号",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "信封字段缺失或顺序错误：缺少 T="
+      }
+    },
+    {
+      "id": "parse.invalid.key-without-equals",
+      "description": "字段名后没有 =value",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "信封字段缺失或顺序错误：缺少 T="
+      }
+    },
+    {
+      "id": "parse.invalid.id-uppercase",
+      "description": "ID 含大写十六进制（要求小写）",
+      "text": "@@XCB1|ID=Aa26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 ID 不是 16 位小写十六进制"
+      }
+    },
+    {
+      "id": "parse.invalid.id-nonhex",
+      "description": "ID 含非十六进制 g",
+      "text": "@@XCB1|ID=ga26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 ID 不是 16 位小写十六进制"
+      }
+    },
+    {
+      "id": "parse.invalid.id-short",
+      "description": "ID 只有 15 位",
+      "text": "@@XCB1|ID=a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 ID 不是 16 位小写十六进制"
+      }
+    },
+    {
+      "id": "parse.invalid.id-long",
+      "description": "ID 有 17 位",
+      "text": "@@XCB1|ID=2a26aae8638ff64e0|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 ID 不是 16 位小写十六进制"
+      }
+    },
+    {
+      "id": "parse.invalid.id-empty",
+      "description": "ID 为空",
+      "text": "@@XCB1|ID=|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 ID 不是 16 位小写十六进制"
+      }
+    },
+    {
+      "id": "parse.invalid.p-zero",
+      "description": "P=0 非法（需规范十进制且 1<=P<=N）",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=0|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 P 超出范围（应在 1..N 之间）"
+      }
+    },
+    {
+      "id": "parse.invalid.p-negative",
+      "description": "P=-1 非法（需规范十进制且 1<=P<=N）",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=-1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 P 不是有效的非负整数"
+      }
+    },
+    {
+      "id": "parse.invalid.p-plus",
+      "description": "P=+1 非法（需规范十进制且 1<=P<=N）",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=+1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 P 不是有效的非负整数"
+      }
+    },
+    {
+      "id": "parse.invalid.p-leading-zero",
+      "description": "P=01 非法（需规范十进制且 1<=P<=N）",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=01|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 P 不是规范的非负整数"
+      }
+    },
+    {
+      "id": "parse.invalid.p-decimal",
+      "description": "P=1.0 非法（需规范十进制且 1<=P<=N）",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1.0|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 P 不是有效的非负整数"
+      }
+    },
+    {
+      "id": "parse.invalid.p-nonnumeric",
+      "description": "P=abc 非法（需规范十进制且 1<=P<=N）",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=abc|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 P 不是有效的非负整数"
+      }
+    },
+    {
+      "id": "parse.invalid.p-empty",
+      "description": "P= 非法（需规范十进制且 1<=P<=N）",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 P 为空"
+      }
+    },
+    {
+      "id": "parse.invalid.p-greater-than-n",
+      "description": "P=2 非法（需规范十进制且 1<=P<=N）",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=2|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 P 超出范围（应在 1..N 之间）"
+      }
+    },
+    {
+      "id": "parse.invalid.n-zero",
+      "description": "N=0 非法（需 1..128 的规范十进制）",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=0|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 N 超出范围（1..128）"
+      }
+    },
+    {
+      "id": "parse.invalid.n-negative",
+      "description": "N=-1 非法（需 1..128 的规范十进制）",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=-1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 N 不是有效的非负整数"
+      }
+    },
+    {
+      "id": "parse.invalid.n-plus",
+      "description": "N=+1 非法（需 1..128 的规范十进制）",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=+1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 N 不是有效的非负整数"
+      }
+    },
+    {
+      "id": "parse.invalid.n-leading-zero",
+      "description": "N=01 非法（需 1..128 的规范十进制）",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=01|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 N 不是规范的非负整数"
+      }
+    },
+    {
+      "id": "parse.invalid.n-nonnumeric",
+      "description": "N=abc 非法（需 1..128 的规范十进制）",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=abc|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 N 不是有效的非负整数"
+      }
+    },
+    {
+      "id": "parse.invalid.n-empty",
+      "description": "N= 非法（需 1..128 的规范十进制）",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 N 为空"
+      }
+    },
+    {
+      "id": "parse.invalid.n-over-128",
+      "description": "N=129 非法（需 1..128 的规范十进制）",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=129|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 N 超出范围（1..128）"
+      }
+    },
+    {
+      "id": "parse.invalid.n-overflow-int",
+      "description": "N=999999999999999999999999999 非法（需 1..128 的规范十进制）",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=999999999999999999999999999|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 N 数值超出范围"
+      }
+    },
+    {
+      "id": "parse.invalid.p-greater-than-n",
+      "description": "N=3、P=4",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=4|N=3|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 P 超出范围（应在 1..N 之间）"
+      }
+    },
+    {
+      "id": "parse.invalid.t-q",
+      "description": "T 只能是单个大写 F/I/T，实际为 Q",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=Q|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 T 只能为 F、I 或 T"
+      }
+    },
+    {
+      "id": "parse.invalid.t-f",
+      "description": "T 只能是单个大写 F/I/T，实际为 f",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=f|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 T 只能为 F、I 或 T"
+      }
+    },
+    {
+      "id": "parse.invalid.t-ff",
+      "description": "T 只能是单个大写 F/I/T，实际为 FF",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=FF|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 T 只能为 F、I 或 T"
+      }
+    },
+    {
+      "id": "parse.invalid.t-empty",
+      "description": "T 只能是单个大写 F/I/T，实际为 ",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 T 只能为 F、I 或 T"
+      }
+    },
+    {
+      "id": "parse.invalid.z-q",
+      "description": "Z 只能是 G，实际为 Q",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=Q|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 Z 只能为 G"
+      }
+    },
+    {
+      "id": "parse.invalid.z-g",
+      "description": "Z 只能是 G，实际为 g",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=g|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 Z 只能为 G"
+      }
+    },
+    {
+      "id": "parse.invalid.z-empty",
+      "description": "Z 只能是 G，实际为 ",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 Z 只能为 G"
+      }
+    },
+    {
+      "id": "parse.invalid.z-g2",
+      "description": "Z 只能是 G，实际为 G2",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G2|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 Z 只能为 G"
+      }
+    },
+    {
+      "id": "parse.invalid.z-n",
+      "description": "Z 只能是 G，实际为 N",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=N|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 Z 只能为 G"
+      }
+    },
+    {
+      "id": "parse.invalid.base64url-bang",
+      "description": "D 含字母表外字符 !",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA!",
+      "expect": {
+        "accepted": false,
+        "error": "字段 D 含非法字符（只允许 base64url：A-Z a-z 0-9 _ -）"
+      }
+    },
+    {
+      "id": "parse.invalid.base64url-plus",
+      "description": "D 使用标准 base64 的 +（必须 base64url）",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=+w",
+      "expect": {
+        "accepted": false,
+        "error": "字段 D 含非法字符（只允许 base64url：A-Z a-z 0-9 _ -）"
+      }
+    },
+    {
+      "id": "parse.invalid.base64url-slash",
+      "description": "D 使用标准 base64 的 /（必须 base64url）",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=/w",
+      "expect": {
+        "accepted": false,
+        "error": "字段 D 含非法字符（只允许 base64url：A-Z a-z 0-9 _ -）"
+      }
+    },
+    {
+      "id": "parse.invalid.base64url-padding",
+      "description": "D 含 = padding",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=AA==",
+      "expect": {
+        "accepted": false,
+        "error": "字段 D 含非法字符（只允许 base64url：A-Z a-z 0-9 _ -）"
+      }
+    },
+    {
+      "id": "parse.invalid.data-empty",
+      "description": "D 为空",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=",
+      "expect": {
+        "accepted": false,
+        "error": "字段 D 为空"
+      }
+    },
+    {
+      "id": "parse.invalid.sm-uppercase",
+      "description": "SM 含大写十六进制",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=A1bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 SM 不是 64 位小写十六进制 SHA-256"
+      }
+    },
+    {
+      "id": "parse.invalid.sm-nonhex",
+      "description": "SM 含非十六进制 g",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=g1bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 SM 不是 64 位小写十六进制 SHA-256"
+      }
+    },
+    {
+      "id": "parse.invalid.sm-short",
+      "description": "SM 只有 63 位",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=1bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 SM 不是 64 位小写十六进制 SHA-256"
+      }
+    },
+    {
+      "id": "parse.invalid.sm-long",
+      "description": "SM 有 65 位",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f68880|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 SM 不是 64 位小写十六进制 SHA-256"
+      }
+    },
+    {
+      "id": "parse.invalid.sm-empty",
+      "description": "SM 为空",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 SM 不是 64 位小写十六进制 SHA-256"
+      }
+    },
+    {
+      "id": "parse.invalid.sz-negative",
+      "description": "SZ=-1 非法（非负规范十进制且 <=134217728）",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=-1|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 SZ 不是有效的非负整数"
+      }
+    },
+    {
+      "id": "parse.invalid.sz-plus",
+      "description": "SZ=+1 非法（非负规范十进制且 <=134217728）",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=+1|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 SZ 不是有效的非负整数"
+      }
+    },
+    {
+      "id": "parse.invalid.sz-leading-zero",
+      "description": "SZ=05 非法（非负规范十进制且 <=134217728）",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=05|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 SZ 不是规范的非负整数"
+      }
+    },
+    {
+      "id": "parse.invalid.sz-nonnumeric",
+      "description": "SZ=abc 非法（非负规范十进制且 <=134217728）",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=abc|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 SZ 不是有效的非负整数"
+      }
+    },
+    {
+      "id": "parse.invalid.sz-empty",
+      "description": "SZ= 非法（非负规范十进制且 <=134217728）",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 SZ 为空"
+      }
+    },
+    {
+      "id": "parse.invalid.sz-overflow-long",
+      "description": "SZ=9223372036854775808 非法（非负规范十进制且 <=134217728）",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=9223372036854775808|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 SZ 数值超出范围"
+      }
+    },
+    {
+      "id": "parse.invalid.sz-over-128mib",
+      "description": "SZ=134217729 非法（非负规范十进制且 <=134217728）",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=134217729|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 SZ 超过最大负载上限（128MB）"
+      }
+    },
+    {
+      "id": "parse.invalid.name-bang",
+      "description": "NM 含字母表外字符 @",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=@@@|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 NM 不是有效的 base64url"
+      }
+    },
+    {
+      "id": "parse.invalid.name-plus",
+      "description": "NM 使用标准 base64 的 +",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=+w|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 NM 不是有效的 base64url"
+      }
+    },
+    {
+      "id": "parse.invalid.name-padding",
+      "description": "NM 含 = padding",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=AA==|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 NM 不是有效的 base64url"
+      }
+    },
+    {
+      "id": "parse.invalid.name-mod4-one",
+      "description": "NM=A 长度 %4==1，无法解码",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=A|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 NM 不是有效的 base64url"
+      }
+    },
+    {
+      "id": "parse.invalid.name-invalid-utf8",
+      "description": "NM=_w 解码为单字节 0xFF，非严格 UTF-8",
+      "text": "@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=_w|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expect": {
+        "accepted": false,
+        "error": "字段 NM 不是有效的 UTF-8 名称"
+      }
+    }
+  ],
+  "lookalikeCases": [
+    {
+      "id": "lookalike.prefix-only",
+      "description": "只以 @@XCB1| 开头即返回 true；它是候选检测不是完整解析",
+      "text": "@@XCB1|",
+      "expectedLooksLikeEnvelope": true
+    },
+    {
+      "id": "lookalike.leading-whitespace-truncated",
+      "description": "Trim 后以前缀开头，即使内容截断也 true",
+      "text": "\r\n  @@XCB1|ID=not-finished",
+      "expectedLooksLikeEnvelope": true
+    },
+    {
+      "id": "lookalike.embedded",
+      "description": "前缀不在开头（前面有文字）",
+      "text": "日志：@@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expectedLooksLikeEnvelope": false
+    },
+    {
+      "id": "lookalike.lowercase",
+      "description": "小写前缀",
+      "text": "@@xcb1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expectedLooksLikeEnvelope": false
+    },
+    {
+      "id": "lookalike.wrong-version",
+      "description": "@@XCB2 前缀",
+      "text": "@@XCB2|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expectedLooksLikeEnvelope": false
+    },
+    {
+      "id": "lookalike.scheme-only",
+      "description": "只有 @@XCB1，无竖线",
+      "text": "@@XCB1",
+      "expectedLooksLikeEnvelope": false
+    },
+    {
+      "id": "lookalike.single-at",
+      "description": "只有 @XCB1 前缀",
+      "text": "@XCB1|ID=2a26aae8638ff64e|P=1|N=1|T=T|NM=|SM=21bc399a9dfaa159a66e7d1f30d91fbdd36413daf99666c90f7475f13d5f6888|SZ=24|Z=G|D=H4sIAAAAAAAACstIzcnJ11FIzsksSMpPLEpRSCrKTElP5QIA1T1sDhgAAAA",
+      "expectedLooksLikeEnvelope": false
+    },
+    {
+      "id": "lookalike.empty",
+      "description": "空字符串",
+      "text": "",
+      "expectedLooksLikeEnvelope": false
+    },
+    {
+      "id": "lookalike.whitespace",
+      "description": "仅空白",
+      "text": " \t\r\n ",
+      "expectedLooksLikeEnvelope": false
+    }
+  ]
+}
