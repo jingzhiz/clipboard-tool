@@ -5,13 +5,16 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
+use std::io::Write as IoWrite;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use crate::archive::{contains_executable_entries, extract_zip, ExtractLimits};
+use crate::archive::{
+    contains_executable_entries, contains_executable_paths, extract_zip, ExtractLimits,
+};
 use crate::envelope::{
     envelope_char_len, looks_like_envelope, try_parse, TransferKind, TransferPackage,
 };
@@ -35,6 +38,28 @@ pub const NATIVE_GUARD_WINDOW_MS: u64 = 4_000;
 pub const NATIVE_GUARD_INTERVAL_MS: u64 = 350;
 pub const CLEANUP_INTERVAL_SECS: u64 = 600;
 pub const RECEIVED_DIR_NAME: &str = "Received";
+pub const RECENT_HISTORY_FILE: &str = "recent.json";
+const RECENT_HISTORY_VERSION: u32 = 1;
+
+/// On-disk shape of the receiver history. Only metadata for disk-backed transfers is
+/// stored: never clipboard text, envelopes, image bytes or file contents.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RecentHistoryFile {
+    version: u32,
+    entries: Vec<PersistedCompletedTransfer>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PersistedCompletedTransfer {
+    id: String,
+    kind: String,
+    name: String,
+    size_bytes: u64,
+    completed_at_ms: u64,
+    top_level_names: Vec<String>,
+}
 
 /// 最近接收的一条记录（内存最多保留 10 条；不保留文件/图片的 payload 字节以限制内存）。
 #[derive(Clone, Debug)]
@@ -52,6 +77,8 @@ pub struct CompletedTransfer {
     pub size_bytes: u64,
     /// 完成时刻（注入 Clock）。
     pub completed_at: Instant,
+    /// 完成时的挂钟时间，用于跨重启显示年龄与持久化历史。
+    pub completed_at_wall: SystemTime,
     pub contains_executable: bool,
     pub text_content: Option<String>,
     /// Whether the latest write into the clipboard succeeded (drives "已写回").
@@ -161,6 +188,50 @@ fn path_size(path: &Path) -> u64 {
     total
 }
 
+fn is_single_normal_name(name: &str) -> bool {
+    if name.is_empty() {
+        return false;
+    }
+    let mut components = Path::new(name).components();
+    matches!(
+        (components.next(), components.next()),
+        (Some(Component::Normal(_)), None)
+    )
+}
+
+/// Convert top-level paths into relative single-segment names safe to persist and later
+/// re-join under `<data>/Received/<id>`.
+fn top_level_names(stage: &Path, paths: &[PathBuf]) -> Option<Vec<String>> {
+    if paths.is_empty() {
+        return None;
+    }
+    let mut names = Vec::new();
+    for path in paths {
+        let relative = path.strip_prefix(stage).ok()?;
+        let mut components = relative.components();
+        let Some(Component::Normal(name)) = components.next() else {
+            return None;
+        };
+        if components.next().is_some() {
+            return None;
+        }
+        let name = name.to_string_lossy().into_owned();
+        if !is_single_normal_name(&name) {
+            return None;
+        }
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    Some(names)
+}
+
+fn unix_millis(time: SystemTime) -> u64 {
+    time.duration_since(UNIX_EPOCH)
+        .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or(0)
+}
+
 /// 接收端状态机。
 pub struct ReceiverEngine {
     platform: Arc<dyn ClipboardPlatform>,
@@ -193,7 +264,7 @@ impl ReceiverEngine {
         data_dir: PathBuf,
     ) -> Self {
         let clock_anchor = clock.now();
-        Self {
+        let mut engine = Self {
             platform,
             settings,
             clock,
@@ -213,7 +284,9 @@ impl ReceiverEngine {
             last_own_sequence: None,
             wall_anchor: SystemTime::now(),
             clock_anchor,
-        }
+        };
+        engine.load_recent_history();
+        engine
     }
 
     /// 测试/调参用：停滞警告阈值（毫秒），默认 15000。范围 [1, 3_600_000]。
@@ -228,6 +301,279 @@ impl ReceiverEngine {
     /// `<data_dir>/Received`（按构造时传入的 data_dir）。
     pub fn received_dir(&self) -> PathBuf {
         self.data_dir.join(RECEIVED_DIR_NAME)
+    }
+
+    fn recent_history_path(&self) -> PathBuf {
+        self.data_dir.join(RECENT_HISTORY_FILE)
+    }
+
+    fn wall_time_for(&self, now: Instant) -> SystemTime {
+        let elapsed = now.saturating_duration_since(self.clock_anchor);
+        self.wall_anchor
+            .checked_add(elapsed)
+            .unwrap_or(self.wall_anchor)
+    }
+
+    /// Atomically persist metadata for the disk-backed recent transfers. This is a
+    /// best-effort cache: if it cannot be written, the received files stay intact and the
+    /// next launch rebuilds what it can from `Received/`.
+    fn persist_recent(&self) {
+        let entries: Vec<PersistedCompletedTransfer> = self
+            .recent
+            .iter()
+            .filter_map(|t| {
+                if t.kind == TransferKind::Text {
+                    return None;
+                }
+                let stage = t.stage_directory.as_ref()?;
+                if !is_received_dir_name(&t.id) || stage != &self.received_dir().join(&t.id) {
+                    return None;
+                }
+                let names = top_level_names(stage, &t.top_level_paths)?;
+                Some(PersistedCompletedTransfer {
+                    id: t.id.clone(),
+                    kind: t.kind.as_str().to_string(),
+                    name: t.name.clone(),
+                    size_bytes: t.size_bytes,
+                    completed_at_ms: unix_millis(t.completed_at_wall),
+                    top_level_names: names,
+                })
+            })
+            .collect();
+        let history = RecentHistoryFile {
+            version: RECENT_HISTORY_VERSION,
+            entries,
+        };
+        let Ok(bytes) = serde_json::to_vec(&history) else {
+            return;
+        };
+        if fs::create_dir_all(&self.data_dir).is_err() {
+            return;
+        }
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let temp = self.data_dir.join(format!(
+            ".{}.{}.{}.tmp",
+            RECENT_HISTORY_FILE,
+            std::process::id(),
+            nonce
+        ));
+        let Ok(mut file) = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+        else {
+            return;
+        };
+        let written = file.write_all(&bytes).and_then(|_| file.sync_all()).is_ok();
+        drop(file);
+        if !written || fs::rename(&temp, self.recent_history_path()).is_err() {
+            let _ = fs::remove_file(&temp);
+        }
+    }
+
+    /// Load persisted disk-backed history. If there is no readable history file (first run
+    /// after upgrading from a version that only kept history in memory), recover the newest
+    /// valid `Received/<id>/` directories from disk instead.
+    fn load_recent_history(&mut self) {
+        let path = self.recent_history_path();
+        let existed = fs::metadata(&path).is_ok();
+        if let Ok(bytes) = fs::read(&path) {
+            if let Ok(history) = serde_json::from_slice::<RecentHistoryFile>(&bytes) {
+                if history.version == RECENT_HISTORY_VERSION {
+                    let skip = history.entries.len().saturating_sub(MAX_RECENT_TRANSFERS);
+                    for persisted in history.entries.into_iter().skip(skip) {
+                        if let Some(transfer) = self.rehydrate_persisted(persisted) {
+                            let id = transfer.id.clone();
+                            self.recent.push_back(transfer);
+                            self.mark_completed(&id);
+                        }
+                    }
+                    self.persist_recent();
+                    return;
+                }
+            }
+        }
+        self.recover_legacy_recent_from_disk();
+        if existed || !self.recent.is_empty() {
+            self.persist_recent();
+        }
+    }
+
+    fn rehydrate_persisted(
+        &self,
+        persisted: PersistedCompletedTransfer,
+    ) -> Option<CompletedTransfer> {
+        if !is_received_dir_name(&persisted.id) || persisted.completed_at_ms == 0 {
+            return None;
+        }
+        let kind = match persisted.kind.as_str() {
+            "files" => TransferKind::Files,
+            "image" => TransferKind::Image,
+            _ => return None,
+        };
+        let completed_at_wall =
+            UNIX_EPOCH.checked_add(Duration::from_millis(persisted.completed_at_ms))?;
+        let stage = self.received_dir().join(&persisted.id);
+        let stage_meta = fs::symlink_metadata(&stage).ok()?;
+        if stage_meta.file_type().is_symlink() || !stage_meta.is_dir() {
+            return None;
+        }
+        let mut paths = Vec::new();
+        for name in &persisted.top_level_names {
+            if !is_single_normal_name(name) {
+                continue;
+            }
+            let path = stage.join(name);
+            let Ok(meta) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() {
+                continue;
+            }
+            paths.push(path);
+        }
+        if paths.is_empty() {
+            return None;
+        }
+        if kind == TransferKind::Image {
+            if paths.len() != 1
+                || !fs::metadata(&paths[0])
+                    .map(|m| m.is_file())
+                    .unwrap_or(false)
+            {
+                return None;
+            }
+        }
+        let computed_size = paths
+            .iter()
+            .fold(0u64, |total, p| total.saturating_add(path_size(p)));
+        let name = if persisted.name.trim().is_empty() {
+            match kind {
+                TransferKind::Image => "图片".to_string(),
+                _ => "文件包".to_string(),
+            }
+        } else {
+            persisted.name
+        };
+        let contains_executable = contains_executable_paths(&paths);
+        Some(CompletedTransfer {
+            id: persisted.id,
+            kind,
+            name,
+            stage_directory: Some(stage),
+            top_level_paths: paths,
+            envelope_text: String::new(),
+            size_bytes: if computed_size == 0 {
+                persisted.size_bytes
+            } else {
+                computed_size
+            },
+            completed_at: self.clock_anchor,
+            completed_at_wall,
+            contains_executable,
+            text_content: None,
+            // A fresh process has not written these back to the clipboard yet. Do not
+            // claim "已写回" until the user chooses "再次粘贴" in this session.
+            restored: false,
+        })
+    }
+
+    /// Rebuild history for packages left by versions that did not persist recent metadata.
+    fn recover_legacy_recent_from_disk(&mut self) {
+        let root = self.received_dir();
+        let Ok(entries) = fs::read_dir(&root) else {
+            return;
+        };
+        let mut candidates: Vec<(SystemTime, String, PathBuf)> = Vec::new();
+        for entry in entries.flatten() {
+            let id = entry.file_name().to_string_lossy().into_owned();
+            if !is_received_dir_name(&id) {
+                continue;
+            }
+            let stage = entry.path();
+            let Ok(meta) = fs::symlink_metadata(&stage) else {
+                continue;
+            };
+            if meta.file_type().is_symlink() || !meta.is_dir() {
+                continue;
+            }
+            let modified = meta.modified().unwrap_or(UNIX_EPOCH);
+            candidates.push((modified, id, stage));
+        }
+        // Newest directory first, so only the ten newest valid packages are recovered.
+        candidates.sort_by(|a, b| b.0.cmp(&a.0));
+        let mut recovered = Vec::new();
+        for (modified, id, stage) in candidates {
+            if recovered.len() >= MAX_RECENT_TRANSFERS {
+                break;
+            }
+            let Ok(children) = fs::read_dir(&stage) else {
+                continue;
+            };
+            let mut paths: Vec<PathBuf> = children
+                .flatten()
+                .filter_map(|child| {
+                    let Ok(meta) = child.metadata() else {
+                        return None;
+                    };
+                    if meta.file_type().is_symlink() {
+                        return None;
+                    }
+                    Some(child.path())
+                })
+                .collect();
+            if paths.is_empty() {
+                continue;
+            }
+            paths.sort();
+            let single_file = paths.len() == 1
+                && fs::metadata(&paths[0])
+                    .map(|meta| meta.is_file() && meta.len() <= 16 * 1024 * 1024)
+                    .unwrap_or(false);
+            let kind = if single_file
+                && fs::read(&paths[0])
+                    .ok()
+                    .and_then(|bytes| decode_image(&bytes).ok())
+                    .is_some()
+            {
+                TransferKind::Image
+            } else {
+                TransferKind::Files
+            };
+            let name = if paths.len() == 1 {
+                paths[0]
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| "文件包".to_string())
+            } else {
+                format!("文件包（{} 项）", paths.len())
+            };
+            let size_bytes = paths
+                .iter()
+                .fold(0u64, |total, p| total.saturating_add(path_size(p)));
+            recovered.push(CompletedTransfer {
+                id,
+                kind,
+                name,
+                stage_directory: Some(stage),
+                contains_executable: contains_executable_paths(&paths),
+                top_level_paths: paths,
+                envelope_text: String::new(),
+                size_bytes,
+                completed_at: self.clock_anchor,
+                completed_at_wall: modified,
+                text_content: None,
+                restored: false,
+            });
+        }
+        for transfer in recovered.into_iter().rev() {
+            let id = transfer.id.clone();
+            self.recent.push_back(transfer);
+            self.mark_completed(&id);
+        }
     }
 
     pub fn is_restore_pending(&self) -> bool {
@@ -280,7 +626,11 @@ impl ReceiverEngine {
                     kind: t.kind.as_str().to_string(),
                     status: status.to_string(),
                     size_bytes: t.size_bytes,
-                    age_seconds: now.saturating_duration_since(t.completed_at).as_secs(),
+                    age_seconds: self
+                        .wall_time_for(now)
+                        .duration_since(t.completed_at_wall)
+                        .unwrap_or(Duration::ZERO)
+                        .as_secs(),
                     received: 0,
                     total: 0,
                     missing_count: 0,
@@ -585,6 +935,7 @@ impl ReceiverEngine {
         while self.recent.len() > MAX_RECENT_TRANSFERS {
             self.recent.pop_front();
         }
+        self.persist_recent();
     }
 
     fn mark_completed(&mut self, id: &str) {
@@ -748,6 +1099,7 @@ impl ReceiverEngine {
             if let Some(t) = self.recent.iter_mut().find(|t| t.id == transfer.id) {
                 t.restored = true;
             }
+            self.persist_recent();
             self.defer_native_guard(now);
         } else if should_reassert {
             // The clipboard may still be busy with the bridge; retry before the window ends.
@@ -836,7 +1188,7 @@ impl ReceiverEngine {
     pub fn paste_received(&mut self, id: &str) -> bool {
         let before = self.state_key();
         let settings = self.settings.snapshot();
-        let ok = if settings.mode == MODE_RECEIVER && is_safe_transfer_id(id) {
+        let ok = if settings.mode == MODE_RECEIVER && is_received_dir_name(id) {
             self.paste_received_inner(id, &settings)
         } else {
             false
@@ -873,6 +1225,7 @@ impl ReceiverEngine {
             if let Some(t) = self.recent.iter_mut().find(|t| t.id == transfer.id) {
                 t.restored = true;
             }
+            self.persist_recent();
             self.toast_spec(ToastSpec {
                 kind: "receiver".into(),
                 level: ToastLevel::Success,
@@ -1021,6 +1374,7 @@ impl ReceiverEngine {
             }
         };
         let kind = staged.kind.unwrap_or(TransferKind::Text);
+        let now = self.clock.now();
         let mut transfer = CompletedTransfer {
             id: id.to_string(),
             kind,
@@ -1029,7 +1383,8 @@ impl ReceiverEngine {
             top_level_paths: staged.top_level_paths,
             envelope_text,
             size_bytes: staged.size_bytes,
-            completed_at: self.clock.now(),
+            completed_at: now,
+            completed_at_wall: self.wall_time_for(now),
             contains_executable: staged.contains_executable,
             text_content: staged.text_content,
             restored: false,
@@ -1473,6 +1828,231 @@ mod ux_v3_recent_tests {
         assert_eq!(engine.recent_entries().len(), 1);
         assert_eq!(*state_changes.lock().unwrap(), 0);
 
+        drop(engine);
+        let _ = fs::remove_dir_all(data_dir);
+    }
+
+    #[test]
+    fn recent_history_persists_across_restart_and_rebuilds_legacy_dirs() {
+        let data_dir = std::env::temp_dir().join(format!(
+            "clipboard-bridge-recent-history-persist-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&data_dir);
+        let id = "0123456789abcdef";
+        let stage = data_dir.join("Received").join(id);
+        fs::create_dir_all(&stage).unwrap();
+        fs::write(stage.join("设计稿.txt"), b"persisted file body").unwrap();
+
+        let platform = Arc::new(ScriptedPlatform::new());
+        let clock = Arc::new(TestClock(Mutex::new(Instant::now())));
+        let mut settings = AppSettings::default();
+        settings.mode = MODE_RECEIVER.to_string();
+        let settings = Arc::new(TestSettings(Mutex::new(settings)));
+        let clock_port: Arc<dyn Clock> = clock.clone();
+        let settings_port: Arc<dyn SettingsHandle> = settings.clone();
+        let mut engine = ReceiverEngine::new(
+            platform.clone(),
+            settings_port.clone(),
+            clock_port.clone(),
+            Box::new(|_| {}),
+            data_dir.clone(),
+        );
+
+        let rows = engine.recent_entries();
+        assert_eq!(
+            rows.len(),
+            1,
+            "a fresh history file must recover old Received dirs"
+        );
+        assert_eq!(rows[0].name, "设计稿.txt");
+        assert_eq!(rows[0].status, "saved");
+        assert_eq!(rows[0].size_bytes, 19);
+        assert!(data_dir.join(RECENT_HISTORY_FILE).is_file());
+
+        // Simulate a completed write-back and an old package, then persist.
+        {
+            let transfer = engine.recent.back_mut().unwrap();
+            transfer.restored = true;
+            transfer.completed_at_wall = SystemTime::now() - Duration::from_secs(86_400);
+        }
+        engine.persist_recent();
+        let raw = fs::read_to_string(data_dir.join(RECENT_HISTORY_FILE)).unwrap();
+        assert!(raw.contains("completedAtMs"));
+        assert!(!raw.contains("envelopeText"));
+        assert!(!raw.contains("persisted file body"));
+        assert!(engine.paste_received(id));
+        assert_eq!(platform.writes(), 1);
+        assert_eq!(engine.recent_entries()[0].status, "restored");
+        drop(engine);
+
+        // A fresh process restores the row from recent.json, but must not claim that the
+        // previous process's clipboard write is still active.
+        let mut engine = ReceiverEngine::new(
+            platform.clone(),
+            settings_port,
+            clock_port,
+            Box::new(|_| {}),
+            data_dir.clone(),
+        );
+        let rows = engine.recent_entries();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "设计稿.txt");
+        assert_eq!(rows[0].status, "saved");
+        assert!(
+            rows[0].age_seconds >= 86_400,
+            "age must use persisted wall-clock time, got {}",
+            rows[0].age_seconds
+        );
+        assert_eq!(
+            engine.recent_transfers()[0].top_level_paths,
+            vec![stage.join("设计稿.txt")]
+        );
+        drop(engine);
+        let _ = fs::remove_dir_all(data_dir);
+    }
+
+    #[test]
+    fn legacy_received_dirs_recover_newest_metadata_and_executable_is_blocked() {
+        let data_dir = std::env::temp_dir().join(format!(
+            "clipboard-bridge-recent-history-legacy-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&data_dir);
+        let root = data_dir.join("Received");
+        let plain_id = "1111111111111111";
+        let exe_id = "2222222222222222";
+        let uuid_id = "123e4567-e89b-12d3-a456-426614174000";
+        for (id, files) in [
+            (plain_id, vec![("报告.txt", "plain report")]),
+            (exe_id, vec![("安装工具.exe", "not really executable")]),
+            (uuid_id, vec![("一.txt", "one"), ("二.txt", "two")]),
+        ] {
+            let stage = root.join(id);
+            fs::create_dir_all(&stage).unwrap();
+            for (name, body) in files {
+                fs::write(stage.join(name), body).unwrap();
+            }
+        }
+        fs::create_dir_all(root.join("not-a-transfer-id")).unwrap();
+        fs::create_dir_all(root.join("3333333333333333")).unwrap();
+        fs::write(data_dir.join(RECENT_HISTORY_FILE), b"{broken json").unwrap();
+
+        let platform = Arc::new(ScriptedPlatform::new());
+        let clock = Arc::new(TestClock(Mutex::new(Instant::now())));
+        let settings: Arc<dyn SettingsHandle> =
+            Arc::new(TestSettings(Mutex::new(AppSettings::default())));
+        let mut engine = ReceiverEngine::new(
+            platform,
+            settings,
+            clock,
+            Box::new(|_| {}),
+            data_dir.clone(),
+        );
+
+        let rows = engine.recent_entries();
+        assert_eq!(
+            rows.len(),
+            3,
+            "valid legacy dirs win, junk/empty dirs are ignored"
+        );
+        let plain = rows.iter().find(|r| r.id == plain_id).unwrap();
+        assert_eq!(plain.name, "报告.txt");
+        assert_eq!(plain.status, "saved");
+        let blocked = rows.iter().find(|r| r.id == exe_id).unwrap();
+        assert_eq!(blocked.status, "blocked");
+        assert_eq!(blocked.name, "安装工具.exe");
+        let multi = rows.iter().find(|r| r.id == uuid_id).unwrap();
+        assert_eq!(multi.name, "文件包（2 项）");
+        assert_eq!(multi.status, "saved");
+        assert!(rows.iter().all(|r| r.age_seconds < 60));
+
+        // A valid repair replaces corrupt metadata so a later restart does not rescan junk.
+        let repaired: serde_json::Value =
+            serde_json::from_slice(&fs::read(data_dir.join(RECENT_HISTORY_FILE)).unwrap()).unwrap();
+        assert_eq!(repaired["version"], RECENT_HISTORY_VERSION);
+        assert_eq!(repaired["entries"].as_array().unwrap().len(), 3);
+
+        // Text bodies and envelopes are memory-only and must never enter recent.json.
+        engine.add_recent(CompletedTransfer {
+            id: "text-entry".to_string(),
+            kind: TransferKind::Text,
+            name: "敏感文本.txt".to_string(),
+            stage_directory: None,
+            top_level_paths: Vec::new(),
+            envelope_text: "ENVELOPE_SECRET".to_string(),
+            size_bytes: 4,
+            completed_at: Instant::now(),
+            completed_at_wall: SystemTime::now(),
+            contains_executable: false,
+            text_content: Some("TEXT_SECRET".to_string()),
+            restored: true,
+        });
+        let raw = fs::read_to_string(data_dir.join(RECENT_HISTORY_FILE)).unwrap();
+        assert!(!raw.contains("敏感文本"));
+        assert!(!raw.contains("ENVELOPE_SECRET"));
+        assert!(!raw.contains("TEXT_SECRET"));
+        assert_eq!(engine.recent_transfers().len(), 4);
+
+        drop(engine);
+        let _ = fs::remove_dir_all(data_dir);
+    }
+
+    #[test]
+    fn persisted_history_rejects_escaping_paths_and_unsupported_entries() {
+        let data_dir = std::env::temp_dir().join(format!(
+            "clipboard-bridge-recent-history-validate-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&data_dir);
+        let id = "abcdef0123456789";
+        let stage = data_dir.join("Received").join(id);
+        fs::create_dir_all(&stage).unwrap();
+        fs::write(stage.join("真实文件.txt"), b"real").unwrap();
+        fs::write(data_dir.join("outside.txt"), b"outside").unwrap();
+        let history = serde_json::json!({
+            "version": 1,
+            "entries": [
+                {
+                    "id": id,
+                    "kind": "files",
+                    "name": "escape",
+                    "sizeBytes": 1,
+                    "completedAtMs": 1_700_000_000_000u64,
+                    "topLevelNames": ["../outside.txt"]
+                },
+                {
+                    "id": "fedcba9876543210",
+                    "kind": "text",
+                    "name": "memory only",
+                    "sizeBytes": 1,
+                    "completedAtMs": 1_700_000_000_000u64,
+                    "topLevelNames": []
+                }
+            ]
+        });
+        fs::write(
+            data_dir.join(RECENT_HISTORY_FILE),
+            serde_json::to_vec(&history).unwrap(),
+        )
+        .unwrap();
+        let platform: Arc<dyn ClipboardPlatform> = Arc::new(ReadOnlyPlatform);
+        let clock: Arc<dyn Clock> = Arc::new(TestClock(Mutex::new(Instant::now())));
+        let settings: Arc<dyn SettingsHandle> =
+            Arc::new(TestSettings(Mutex::new(AppSettings::default())));
+        let engine = ReceiverEngine::new(
+            platform,
+            settings,
+            clock,
+            Box::new(|_| {}),
+            data_dir.clone(),
+        );
+        assert!(engine.recent_transfers().is_empty());
+        // A readable but empty history stays authoritative; the untouched legacy dir is not
+        // silently resurrected after it has been deliberately filtered out.
+        let rewritten: RecentHistoryFile =
+            serde_json::from_slice(&fs::read(data_dir.join(RECENT_HISTORY_FILE)).unwrap()).unwrap();
+        assert!(rewritten.entries.is_empty());
         drop(engine);
         let _ = fs::remove_dir_all(data_dir);
     }

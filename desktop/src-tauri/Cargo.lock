@@ -506,7 +506,7 @@ dependencies = [
 
 [[package]]
 name = "clip-core"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -524,7 +524,7 @@ dependencies = [
 
 [[package]]
 name = "clip-desktop"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "clip-core",
  "clip-platform-macos",
@@ -541,7 +541,7 @@ dependencies = [
 
 [[package]]
 name = "clip-platform-macos"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "block2",
  "clip-core",
@@ -554,7 +554,7 @@ dependencies = [
 
 [[package]]
 name = "clip-platform-windows"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "clip-core",
  "image",

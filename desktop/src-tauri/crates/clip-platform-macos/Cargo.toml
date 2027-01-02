@@ -1,6 +1,6 @@
 [package]
 name = "clip-platform-macos"
-version = "2.0.1"
+version = "2.0.2"
 edition = "2021"
 description = "剪贴桥 macOS 剪贴板平台层（AppKit/NSPasteboard 主线程桥；beta，尚未在 Mac 真机验证）"
 license = "MIT"

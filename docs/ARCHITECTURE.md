@@ -55,11 +55,11 @@ ClipboardBridge 是把剪贴板内容变成文本信封、穿过只允许文本�
 - `ReceiverEngine` 只处理看起来像完整信封的剪贴板文本；`EnvelopeAssembler` 按传输 ID 并行累积乱序分块，校验完整后调用解压与解码。缺块会显示「已收到 x/y 块」，停滞超时后进入最近接收的缺块行，新块到达可恢复。
 - 文件类落到 `<data>/Received/<ID>/`：非风险包写回普通绝对路径文件列表；风险包默认仅保存。图片保存为 `Received/<ID>/...` 并写回位图（附带图片文件）；文本不落盘，直接写回。
 - 原生写入成功后的 4 秒是**晚到覆盖保护窗**（每 350 ms 复核一次）。若通道事务紧接着把剪贴板覆盖为同一传输的信封或清空，就再写回原生内容；若用户复制了新内容或另一个传输的信封，立即让路。没有这个保护时，首次自动写回会被晚到文本覆盖，表现为 Toast 正常但第一次粘贴为空。
-- 「最近接收」是进程内最近 10 条已完成记录加停滞的缺块会话，提供再次粘贴或打开位置；它不等于永久历史。接收目录按保留天数清理。
+- 「最近接收」包含最近 10 条已完成记录（文件/图片落盘，文本仅在当前进程内）与停滞的缺块会话，提供再次粘贴或打开位置。已完成记录的最小元数据（ID、类型、显示名、大小、完成挂钟时间、顶层条目名）原子写入 `<data>/recent.json`；不保存正文、信封或内容字节。重启后恢复行并统一显示为「已保存」/「仅保存」，不会把上个进程的写回当成当前剪贴板；用户再次粘贴成功后才在当前进程标为「已写回」。缺少元数据文件（首次升级）或文件损坏时，从 `Received/` 最近修改的 10 个合法目录重建记录，旧 36 位 UUID 目录也可展示与再次粘贴。加载时只接受落在该 ID 目录下的单段顶层名，缺失条目跳过。接收目录按保留天数清理。
 
 ## 设置、数据与日志
 
-- 数据目录：Windows 为 `%LOCALAPPDATA%\ClipboardBridge`，macOS 为 `~/Library/Application Support/ClipboardBridge`；环境变量 `CLIPBOARD_BRIDGE_DATA` 可覆盖（便携/测试）。目录包含 `settings.json`、`Received/`、`logs/`。
+- 数据目录：Windows 为 `%LOCALAPPDATA%\ClipboardBridge`，macOS 为 `~/Library/Application Support/ClipboardBridge`；环境变量 `CLIPBOARD_BRIDGE_DATA` 可覆盖（便携/测试）。目录包含 `settings.json`、`recent.json`、`Received/`、`logs/`。
 - 设置修改即保存；保存按 revision 做并发保护，失败时界面回滚到后端值。损坏的设置文件先备份再回默认；未知字段忽略，旧字段兼容。
 - 首次启动在设置文件缺失且普通手动启动时询问方向；完成后写回设置。
 - `logs/bridge.log` 约 2 MiB 轮转到 `bridge.old.log`，日志不记录剪贴板正文。
@@ -67,7 +67,7 @@ ClipboardBridge 是把剪贴板内容变成文本信封、穿过只允许文本�
 
 ## 构建与发布
 
-当前版本号为 `2.0.1`，以 `desktop/src-tauri/tauri.conf.json` 为产物收集和前端显示的来源；升级时同时同步 `package.json`、各 Cargo 清单与锁文件。前端通过 Vite define 注入版本，设置页和首次启动页显示 `v<版本>`。
+当前版本号为 `2.0.2`，以 `desktop/src-tauri/tauri.conf.json` 为产物收集和前端显示的来源；升级时同时同步 `package.json`、各 Cargo 清单与锁文件。前端通过 Vite define 注入版本，设置页和首次启动页显示 `v<版本>`。
 
 ```powershell
 cd desktop

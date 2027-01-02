@@ -1,6 +1,6 @@
 [package]
 name = "clip-platform-windows"
-version = "2.0.1"
+version = "2.0.2"
 edition = "2021"
 description = "剪贴桥 Windows 剪贴板平台层：隐藏窗口监听 + CF_HDROP/CF_DIB(V5)/PNG/Unicode 读写"
 

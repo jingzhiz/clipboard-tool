@@ -2,7 +2,7 @@
 
 常驻托盘的跨内外网剪贴板工具：**外网复制，内网直接粘贴**。把文件、文件夹、截图或图片编码成 `@@XCB1|` 文本信封，走现有的跨网文本通道；内网拼回后还原为原生剪贴板内容。不打开主窗口也能用，不注册全局热键，不模拟按键。
 
-当前是 **Tauri 2** 实现（版本 `2.0.1`）。Windows 为正式使用平台，macOS 仍是 Beta；1.0.0 的 C# / WinForms 实现只保留在 Git 历史。
+当前是 **Tauri 2** 实现（版本 `2.0.2`）。Windows 为正式使用平台，macOS 仍是 Beta；1.0.0 的 C# / WinForms 实现只保留在 Git 历史。
 
 ## 能力
 
@@ -76,7 +76,7 @@ qa/e2e-tauri.ps1                          Windows 真剪贴板 E2E
 
 ### 版本与历史
 
-当前版本 `2.0.1`；发布时使用 `v*` 标签（CI 已监听该类标签）。版本号同步写在 `desktop/package.json`、`desktop/src-tauri/tauri.conf.json` 与 Rust 清单 / 锁文件中；前端展示和产物收集读取 `tauri.conf.json`。
+当前版本 `2.0.2`；发布时使用 `v*` 标签（CI 已监听该类标签）。版本号同步写在 `desktop/package.json`、`desktop/src-tauri/tauri.conf.json` 与 Rust 清单 / 锁文件中；前端展示和产物收集读取 `tauri.conf.json`。
 
 这个仓库不维护 CHANGELOG，也不在当前树保留历史设计稿、原型、截图、验收日志或旧版实现：它们由 Git 提交保留。查某个行为或版本的来历：
 

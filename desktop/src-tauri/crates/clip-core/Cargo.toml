@@ -1,6 +1,6 @@
 [package]
 name = "clip-core"
-version = "2.0.1"
+version = "2.0.2"
 edition = "2021"
 description = "剪贴桥平台无关核心：协议、归档、图片、设置、收发状态机"
 

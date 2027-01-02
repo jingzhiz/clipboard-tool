@@ -15,7 +15,7 @@ cargo fmt --all -- --check
 cargo test --workspace --offline
 ```
 
-当前 Rust 工作区共 **165 项**通过：`clip-core` 96 项单测 + 4 项 golden 集成测试、`clip-desktop` 7 项、`clip-platform-macos` 24 项、`clip-platform-windows` 34 项；另有 2 个文档示例标记 ignored。测试在 Windows 上不启动 macOS 的 AppKit 代码路径。
+当前 Rust 工作区共 **168 项**通过：`clip-core` 99 项单测 + 4 项 golden 集成测试、`clip-desktop` 7 项、`clip-platform-macos` 24 项、`clip-platform-windows` 34 项；另有 2 个文档示例标记 ignored。测试在 Windows 上不启动 macOS 的 AppKit 代码路径。
 
 覆盖重点：
 
@@ -23,7 +23,7 @@ cargo test --workspace --offline
 - **文件与安全**：ZIP 打包、重名覆盖、符号链接、解压穿越 / 保留设备名 / 路径约束、风险扩展名识别与默认不写回。
 - **设置**：默认值、边界归一、旧 JSON 迁移与字段兼容、平台托管的剪贴板开关、损坏文件备份、原子保存和 revision 冲突保护。
 - **发送引擎**：后台准备不改剪贴板、外部复制丢弃旧任务、超限仍可粘贴、分块与停止、延迟信封首次读取后 600 ms 还原、多块每块交接、无人读取 1500 ms 保底、纯文本不打包。
-- **接收引擎**：组装进度、落盘与仅保存、文本不落盘、最近接收三类状态与再次粘贴、停滞缺块提示，以及 4 秒晚到覆盖保护（修复同一传输信封 / 空内容，给用户新内容或另一传输让路）。
+- **接收引擎**：组装进度、落盘与仅保存、文本不落盘、最近接收三类状态与再次粘贴、停滞缺块提示，以及 4 秒晚到覆盖保护（修复同一传输信封 / 空内容，给用户新内容或另一传输让路）。最近接收覆盖 `recent.json` 跨进程持久化、重启不冒报「已写回」、旧版 `Received/` 目录（含 36 位 UUID）重建、损坏记录回退、可执行包默认拦截及拒绝越界顶层路径；文本正文与信封不入盘。
 - **界面逻辑**：校验与提示、设置草稿与保存结果、分块进度、模板文案与方向顺序、版本显示、保留期下拉模板。
 
 冻结 golden 夹具位于 `crates/clip-core/tests/fixtures/`，由 `tests/golden.rs` 读取。它们来自已移出当前树的 1.0.0 旧实现，用来防止线格式退化；不要为了让当前实现通过而重写夹具。Rust 侧有意采用的严格化差异记录在测试断言与 Git 历史中。
@@ -35,7 +35,7 @@ cargo test --workspace --offline
 - **Windows**：Node 22 安装依赖 → `npm test` → `npm run build` → `cargo fmt --all -- --check` → `cargo test --workspace` → 构建 `qa_oracle` → 以 `tauri/custom-protocol` 构建 release exe → 输出 `ClipboardBridge_<x.y.z>_x64.exe` 和 SHA-256 artifact。
 - **macOS**：前端测试 → `clip-core` 与 macOS 纯逻辑测试 → universal `.app` / `.dmg` → 输出 `ClipboardBridge_<x.y.z>_universal.dmg` 和 SHA-256 artifact。产物未签名。
 
-CI 不运行交互桌面上的剪贴板 E2E，也不替代 macOS 真机验收。当前发布版本为 `2.0.1`；Windows、macOS jobs 均运行通过。
+CI 不运行交互桌面上的剪贴板 E2E，也不替代 macOS 真机验收。当前发布版本为 `2.0.2`；Windows、macOS jobs 均运行通过。
 
 ## Windows 真剪贴板 E2E
 

@@ -141,7 +141,7 @@ pub async fn open_settings(app: AppHandle, focus: Option<String>) -> Result<(), 
 #[tauri::command]
 pub async fn open_received(app: AppHandle, id: Option<String>) -> Result<(), String> {
     let root = clip_core::received_dir();
-    let path = match id.filter(|v| clip_core::receiver::is_safe_transfer_id(v)) {
+    let path = match id.filter(|v| clip_core::receiver::is_received_dir_name(v)) {
         Some(id) => {
             let candidate = root.join(id);
             if candidate.exists() {
